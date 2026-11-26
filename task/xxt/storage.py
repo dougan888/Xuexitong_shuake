@@ -19,10 +19,10 @@ import threading
 import time
 from typing import Any, Dict, Optional
 
+from core.paths import data_path
 from .crypto import aes_decrypt, aes_encrypt
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
+DATA_DIR = data_path("task", "xxt", "data")
 
 CONFIG_FILE = "config.json"
 SIGNED_FILE = "signed.json"

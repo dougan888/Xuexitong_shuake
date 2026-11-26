@@ -40,7 +40,7 @@ class Vote(Common):
         self.driver.find_element(By.ID,'submitSuccess').click()
         confirm=self.driver.find_elements(By.CSS_SELECTOR,'[class="jb_btn jb_btn_92 fr fs14 dialog_affrim"]')
         if len(confirm)>0:
-            confirm.click()
+            confirm[0].click()
         time.sleep(2)
         #返回
         self.driver.find_element(By.CLASS_NAME,'breadcrumb').click()

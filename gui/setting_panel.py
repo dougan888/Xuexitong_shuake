@@ -9,11 +9,14 @@ import webbrowser
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
+from core.browser_engine import AUTO_DRIVER_VALUES
+from core.paths import is_macos, is_windows, resource_path
+from core.platform_utils import available_font_families, ui_font
 from gui.tooltip import ToolTip
 
 class SettingsPanel:
     def __init__(self, parent, config_manager, change_font,change_text_box,
-                 get_font, get_colors, get_theme, show_money, root,_timer):
+                 get_font, get_colors, get_theme, show_money=None, root=None,_timer=None):
         self.timer_end_time = '03:00:00'
         self.timer_start_time = '04:00:00'
         self.parent = parent
@@ -53,19 +56,21 @@ class SettingsPanel:
         cfg = ctk.CTkFrame(self.parent, corner_radius=12, border_width=1,
                            fg_color='transparent', border_color="#CBD5E1")
         cfg.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
-        ctk.CTkLabel(cfg, text="⚙ 配置设置", font=("Microsoft YaHei", 13, "bold")).grid(
+        ctk.CTkLabel(cfg, text="⚙ 配置设置", font=ui_font(13, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(8, 4))
 
         ctk.CTkLabel(cfg, text="浏览器:", font=f).grid(row=1, column=0, padx=6, pady=4, sticky="w")
         self.browser_entry = ctk.CTkComboBox(
-            cfg, values=['不指定浏览器', 'edge', 'chrome'], state='readonly',
+            cfg, values=['自动选择（推荐）', 'chrome', 'edge'], state='readonly',
             font=f, corner_radius=6, dropdown_fg_color=bg,
             dropdown_hover_color=c[0], button_color=c[0],
             button_hover_color=c[2], command=self._auto_fill_browser_driver)
         self.browser_entry.grid(row=1, column=1, padx=6, pady=4, sticky="w")
 
         ctk.CTkLabel(cfg, text="驱动地址:", font=f).grid(row=2, column=0, padx=6, pady=4, sticky="w")
-        self.browser_driver_entry = ctk.CTkEntry(cfg, corner_radius=6, width=140)
+        self.browser_driver_entry = ctk.CTkEntry(
+            cfg, corner_radius=6, width=140, placeholder_text="留空则自动管理"
+        )
         self.browser_driver_entry.grid(row=2, column=1, padx=6, pady=4, sticky="w")
         self.open_file_button = ctk.CTkButton(
             cfg, text="📁  选择文件", width=140, fg_color=c[0],
@@ -75,12 +80,12 @@ class SettingsPanel:
         ui = ctk.CTkFrame(self.parent, corner_radius=12, border_width=1,
                           fg_color='transparent', border_color="#CBD5E1")
         ui.grid(row=1, column=0, sticky="nsew", padx=6, pady=6)
-        ctk.CTkLabel(ui, text="🖥 界面设置", font=("Microsoft YaHei", 13, "bold")).grid(
+        ctk.CTkLabel(ui, text="🖥 界面设置", font=ui_font(13, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", padx=6, pady=(8, 4))
 
         ctk.CTkLabel(ui, text="字体设置:", font=f).grid(row=1, column=0, padx=6, pady=4, sticky="w")
         self.font_entry = ctk.CTkComboBox(
-            ui, values=["Helvetica", "Microsoft YaHei", '微软雅黑', '宋体', '楷体', '黑体'],
+            ui, values=available_font_families(),
             dropdown_fg_color=bg, dropdown_hover_color=c[0], state='readonly',
             font=f, corner_radius=6, button_color=c[0], button_hover_color=c[2])
         self.font_entry.grid(row=1, column=1, padx=6, pady=4, sticky="w")
@@ -104,7 +109,7 @@ class SettingsPanel:
 
         self.save_button = ctk.CTkButton(
             self.parent, text="💾 保存设置", command=self.save,
-            font=("Microsoft YaHei", 13, "bold"), height=40,
+            font=ui_font(13, "bold"), height=40,
             corner_radius=20, fg_color=c[0], hover_color=c[2])
         self.save_button.grid(row=3, column=0, columnspan=2, pady=20, padx=12)
         self.parent.rowconfigure(3, weight=1)
@@ -122,7 +127,7 @@ class SettingsPanel:
         msg = ctk.CTkFrame(self.parent, corner_radius=12, border_width=1,
                            fg_color='transparent', border_color="#CBD5E1")
         msg.grid(row=2, column=0, sticky="nsew", padx=6, pady=6)
-        ctk.CTkLabel(msg, text="👤 账号信息", font=("Microsoft YaHei", 13, "bold")).grid(
+        ctk.CTkLabel(msg, text="👤 账号信息", font=ui_font(13, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", padx=6, pady=(8, 4))
 
         ctk.CTkLabel(msg, text="账号:", font=f).grid(row=1, column=0, padx=6, pady=4, sticky="w")
@@ -132,7 +137,7 @@ class SettingsPanel:
         ctk.CTkLabel(msg, text="密码:", font=f).grid(row=2, column=0, padx=6, pady=4, sticky="w")
         self.password_entry = ctk.CTkEntry(msg, show='*', corner_radius=6, width=140)
         self.password_entry.grid(row=2, column=1, padx=(6, 0), pady=4, sticky="w")
-        show_img = ctk.CTkImage(light_image=Image.open(r"task\img\show.png"), size=(16, 12))
+        show_img = ctk.CTkImage(light_image=Image.open(resource_path("task", "img", "show.png")), size=(16, 12))
         self.show_pwd_btn = ctk.CTkButton(msg, text="", fg_color='transparent',
                                           image=show_img, command=self._show_password,
                                           font=f, width=5, height=10)
@@ -143,7 +148,7 @@ class SettingsPanel:
             msg, values=[], state='normal', dropdown_fg_color=bg,
             dropdown_hover_color=c[0], font=f, corner_radius=6, button_color=c[0])
         self.cour_entry.grid(row=3, column=1, padx=6, pady=4, sticky="w")
-        add_img = ctk.CTkImage(light_image=Image.open(r"task\img\add.png"), size=(18, 19))
+        add_img = ctk.CTkImage(light_image=Image.open(resource_path("task", "img", "add.png")), size=(18, 19))
         self.add_course_btn = ctk.CTkButton(
             msg, text="", fg_color='transparent', image=add_img,
             command=lambda: self.add_course(''), width=5, height=5)
@@ -155,7 +160,7 @@ class SettingsPanel:
         func = ctk.CTkFrame(self.parent, corner_radius=12, border_width=1,
                             fg_color='transparent', border_color="#CBD5E1")
         func.grid(row=0, column=1, sticky="nsew", padx=6, pady=6)
-        ctk.CTkLabel(func, text="🚀 功能设置", font=("Microsoft YaHei", 13, "bold")).grid(
+        ctk.CTkLabel(func, text="🚀 功能设置", font=ui_font(13, "bold")).grid(
             row=0, column=0, columnspan=2, sticky="w", padx=6, pady=(8, 4))
         self.radio_button_1 = ctk.CTkRadioButton(
             func, text="自动刷课答题", variable=self.radio_var, value=1,
@@ -175,7 +180,7 @@ class SettingsPanel:
         det = ctk.CTkFrame(self.parent, corner_radius=12, border_width=1,
                            fg_color='transparent', border_color="#CBD5E1")
         det.grid(row=1, column=1, rowspan=2, sticky="nsew", padx=6, pady=6)
-        ctk.CTkLabel(det, text="🔧 高级设置", font=("Microsoft YaHei", 13, "bold")).grid(
+        ctk.CTkLabel(det, text="🔧 高级设置", font=ui_font(13, "bold")).grid(
             row=0, column=0, columnspan=2, sticky="w", padx=6, pady=(8, 4))
 
         self.question_label = ctk.CTkLabel(det, text="章节测验:", font=f)
@@ -216,13 +221,13 @@ class SettingsPanel:
         self.API_label = ctk.CTkLabel(det, text="API Key:", font=f)
         self.API_entry = ctk.CTkEntry(det, show='*', corner_radius=6)
         ToolTip(self.API_entry, "可前往deepseek官网购买获取")
-        show_img = ctk.CTkImage(light_image=Image.open(r"task\img\show.png"), size=(16, 12))
+        show_img = ctk.CTkImage(light_image=Image.open(resource_path("task", "img", "show.png")), size=(16, 12))
         self.show_api_btn = ctk.CTkButton(det, text="", fg_color='transparent',
                                           image=show_img, command=self._show_api,
                                           font=f, width=5, height=10)
 
         self.more_settings_btn = ctk.CTkButton(
-            det, text="更多设置", font=("Microsoft YaHei", 13, "bold"),
+            det, text="更多设置", font=ui_font(13, "bold"),
             fg_color='transparent',  text_color=c[0],hover_color=c[1],width=20,
             command=self._open_more_settings)
         ToolTip(self.more_settings_btn, "打开更多高级设置窗口")
@@ -245,7 +250,7 @@ class SettingsPanel:
         det = ctk.CTkFrame(self.more_win,  border_width=1,
                            fg_color=c[1], border_color="#CBD5E1")
         det.pack(fill="both", expand=True)
-        ctk.CTkLabel(det, text="🔧 更多设置", font=("Microsoft YaHei", 13, "bold")).grid(
+        ctk.CTkLabel(det, text="🔧 更多设置", font=ui_font(13, "bold")).grid(
             row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(8, 4))
 
         self.pass_face_label = ctk.CTkLabel(det, text="跳过人脸:", font=f)
@@ -273,7 +278,7 @@ class SettingsPanel:
         self.email_check.pack(side='left')
         self.email_config_btn = ctk.CTkButton(
             self.email_box, text='⚙', width=20, height=24, corner_radius=6,
-            font=("Microsoft YaHei", 12), fg_color='transparent', hover_color='#E5E7EB',
+            font=ui_font(12), fg_color='transparent', hover_color='#E5E7EB',
             text_color='#374151', command=self._open_email_dialog)
         self.email_config_btn.pack(side='left', padx=(2, 0))
         ToolTip(self.email_check, "开启后：开始刷课、完成一个章节、程序报错时都会发邮件提醒\n"
@@ -445,7 +450,6 @@ class SettingsPanel:
                   self.vido_question_label, self.vido_question_entry,
                   self.discussion_label, self.discussion_entry]:
             w.grid_forget()
-        self._turn_money()
 
     def shua_ti_choice(self, event=None):
         if self.question_entry.get() == '随机答题' and event not in ('视频题目', '讨论'):
@@ -472,15 +476,22 @@ class SettingsPanel:
     def _auto_fill_browser_driver(self, choice):
         self.browser_driver_entry.configure(state='normal')
         self.browser_driver_entry.delete(0, tk.END)
-        if choice == "edge":
-            self.browser_driver_entry.insert(0, r"edgedriver_win64\msedgedriver.exe")
-        elif choice == "不指定浏览器":
-            self.browser_driver_entry.insert(0, "无需填写")
+        if choice in ("自动选择（推荐）", "不指定浏览器"):
+            self.browser_driver_entry.insert(0, "自动管理（无需填写）")
             self.browser_driver_entry.configure(state='disabled')
+        elif is_windows() and choice == "edge":
+            self.browser_driver_entry.insert(0, r"edgedriver_win64\msedgedriver.exe")
+        elif is_macos():
+            self.browser_driver_entry.insert(0, "自动管理（无需填写）")
 
     def _select_file(self):
-        path = filedialog.askopenfilename(title="选择文件", filetypes=[("", "*.exe")])
+        if is_windows():
+            filetypes = [("可执行文件", "*.exe"), ("所有文件", "*.*")]
+        else:
+            filetypes = [("所有文件", "*")]
+        path = filedialog.askopenfilename(title="选择浏览器驱动文件", filetypes=filetypes)
         if path:
+            self.browser_driver_entry.configure(state='normal')
             self.browser_driver_entry.delete(0, tk.END)
             self.browser_driver_entry.insert(tk.END, path)
 
@@ -507,9 +518,13 @@ class SettingsPanel:
         if not self._validate():
             return
         account['user_notice'] = 'False'
-        account['browser'] = self.browser_entry.get()
-        account['driver_path'] = self.browser_driver_entry.get() if \
-            self.browser_entry.get() != '不指定浏览器' else ''
+        browser_choice = self.browser_entry.get()
+        account['browser'] = browser_choice
+        raw_driver = self.browser_driver_entry.get().strip()
+        if browser_choice in ('自动选择（推荐）', '不指定浏览器') or raw_driver in AUTO_DRIVER_VALUES:
+            account['driver_path'] = ''
+        else:
+            account['driver_path'] = raw_driver
         account['phone_number'] = self.phone_number_entry.get().replace('\n', '')
         account['password'] = self.password_entry.get().replace('\n', '')
         courses = [self.cour_entry.get().replace('\n', '')]
@@ -541,12 +556,11 @@ class SettingsPanel:
             self.change_text_box(self.all_courses,self.multi_device_check.get())
             self.root.update()
         else:
-            messagebox.showerror('警告', '保存失败，请以管理员权限运行')
+            messagebox.showerror('警告', '保存失败，请检查配置目录写入权限')
 
     def _validate(self):
         checks = [
             (self.browser_entry.get(), '请选择浏览器'),
-            (self.browser_driver_entry.get(), '请填写驱动地址'),
             (self.phone_number_entry.get(), '请填写手机号'),
             (self.password_entry.get(), '请填写密码'),
             (self.cour_entry.get(), '请填写课程名称'),
@@ -584,12 +598,18 @@ class SettingsPanel:
         self.data = data
         account = self.config.get_account()
         self.cour_entry.configure(values=tuple(data))
-        self.browser_entry.set(account.get('browser', ''))
-        if account.get('browser') != '不指定浏览器':
-            self.browser_driver_entry.insert(0, account.get('driver_path', ''))
-        else:
-            self.browser_driver_entry.insert(0, '无需填写')
+        browser_val = account.get('browser', '')
+        if browser_val in ('', '不指定浏览器'):
+            browser_val = '自动选择（推荐）'
+        self.browser_entry.set(browser_val)
+        driver_val = account.get('driver_path', '')
+        if browser_val == '自动选择（推荐）':
+            self.browser_driver_entry.insert(0, '自动管理（无需填写）')
             self.browser_driver_entry.configure(state=tk.DISABLED)
+        elif not driver_val or (not is_windows() and driver_val.lower().endswith('.exe')):
+            self.browser_driver_entry.insert(0, '自动管理（无需填写）')
+        else:
+            self.browser_driver_entry.insert(0, driver_val)
         self.speed_entry.set(account.get('speed', ''))
         self.phone_number_entry.insert(0, account.get('phone_number', ''))
         self.password_entry.insert(0, account.get('password', ''))

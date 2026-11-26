@@ -3,10 +3,12 @@
 # This software is provided for non-commercial use only.
 # For more information, see the LICENSE file in the root directory of this project.
 
-from selenium.webdriver.common.by import By
-from task.tool import color
-import time
 import json
+import os
+import time
+from selenium.webdriver.common.by import By
+from core.paths import data_path
+from task.tool import color
 
 class Common:
     def __init__(self,driver,iframe_element,type,course_name):
@@ -93,14 +95,19 @@ def save_record(driver, course_name, time, iframe, typ):
             name = json.loads(iframe.get_attribute("data")).get('name',
                     json.loads(iframe.get_attribute("data")).get('title',
                     json.loads(iframe.get_attribute("data")).get('bookname', '')))
-            with open(fr'task\record\《{course_name}》的刷课记录.txt', 'a', encoding='utf-8') as f:
+            record_file = data_path("task", "record", f"《{course_name}》的刷课记录.txt", ensure_parent=True)
+            with open(record_file, 'a', encoding='utf-8') as f:
                 f.write(
                     f'已刷完:《{title}》章节中的{typ}:<{name}>，完成时间：{time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time()))}\n\n')
             print(color.green('已保存进度'), flush=True)
         except:
             print(color.red('保存进度失败'), flush=True)
 def save_process(course_name,done=0,total=0):
-    with open('task/tool/course_process.json', 'r', encoding='utf-8') as f:
+    process_file = data_path('task', 'tool', 'course_process.json', ensure_parent=True)
+    if not os.path.exists(process_file):
+        with open(process_file, 'w', encoding='utf-8') as f:
+            json.dump({}, f)
+    with open(process_file, 'r', encoding='utf-8') as f:
         data = json.load(f)
         num_list=data.get(course_name,'')
         if num_list!='' and done==0:
@@ -108,5 +115,5 @@ def save_process(course_name,done=0,total=0):
         elif total!=0:
             data[course_name]=[done,total]
             print(color.green(f'已保存进度：{done}/{total}'), flush=True)
-        with open('task/tool/course_process.json', 'w', encoding='utf-8') as f:
+        with open(process_file, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=4)

@@ -8,11 +8,10 @@ from selenium.common import  NoAlertPresentException
 import time
 import ast
 
-from selenium.webdriver.common.action_chains import ActionChains
-
+from core.browser_engine import apply_playback_speed
+from core.config_manager import ConfigManager
 from task.tool.DeepSeekAsk import DeepSeekAsk
 from task.tool import color
-import pyautogui
 from selenium.webdriver.common.by import By
 import itertools
 
@@ -165,14 +164,15 @@ def check_video_question(driver,API,video_title_choice):
     except:
         return
 
-def check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe):
-    global b, pause_start_time
-    with open(r'task/tool/account_info.json', 'r', encoding='utf-8') as f:
-        account_info = json.load(f)
+def check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe, play_state=None):
+    if play_state is None:
+        play_state = {'pause_count': 0, 'pause_start_time': 0.0}
+    cfg = ConfigManager()
+    account_info = cfg.load_account()
     if last_time == current_time and current_time != '':
-        pause_duration = time.time() - pause_start_time
-        b += 1
-        if  pause_duration >= 2 and b!=3:
+        pause_duration = time.time() - play_state['pause_start_time']
+        play_state['pause_count'] += 1
+        if pause_duration >= 2 and play_state['pause_count'] != 3:
             try:
                 print(color.red(f'当前视频播放被暂停,点击继续播放'), flush=True)
                 driver.find_element(By.CSS_SELECTOR,
@@ -183,9 +183,9 @@ def check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe)
                 delete_face_popup(driver,pass_face)
                 driver.switch_to.frame('iframe')
                 driver.switch_to.frame(vido_iframe)
-            pause_start_time = time.time()  # 记录第一次检测到暂停的时间
-        elif b == 3 and int(speed) >= 2:
-            # 当暂停时间间隔小于2秒时，执行原elif的代码
+            play_state['pause_start_time'] = time.time()  # 记录第一次检测到暂停的时间
+        elif play_state['pause_count'] == 3 and int(speed) >= 2:
+            # 当暂停时间间隔小于2秒时，执行降速
             try:
                 if int(speed)>2:
                     print(color.red(f'当前视频已被设置不能调节高倍数，现在将倍数调至2倍'), flush=True)
@@ -195,11 +195,7 @@ def check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe)
                     new_speed=1
                     print(color.red(f'当前视频已被设置不能调节高倍数，现在将倍数调至1倍'), flush=True)
                     account_info['speed'] = '1'
-                for j in range(int(int(speed) - new_speed) * 10):
-                    pyautogui.press('a')
-                    action = ActionChains(driver)
-                    action.send_keys('a').perform()
-                    time.sleep(0.1)
+                apply_playback_speed(driver, new_speed)
                 print(color.green('调节成功'), flush=True)
                 try:
                     driver.find_element(By.CSS_SELECTOR,
@@ -208,13 +204,12 @@ def check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe)
                     print(color.yellow(f'点击播放失败'), flush=True)
             except:
                 pass
-            with open(r'task/tool/account_info.json', 'w', encoding='utf-8') as fil:
-                json.dump(account_info, fil)
-        elif b==3 and int(speed)==1:
+            cfg.save_account(account_info)
+        elif play_state['pause_count'] == 3 and int(speed) == 1:
             raise Exception('视频播放异常')
     else:
-        pause_start_time = 0  # 视频正常播放，重置暂停时间记录
-        b=0
+        play_state['pause_start_time'] = 0.0  # 视频正常播放，重置暂停时间记录
+        play_state['pause_count'] = 0
 
 def handle_video_error_alert(driver):
     try:
@@ -236,6 +231,7 @@ def handle_video_error_alert(driver):
 def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_title_choice,speed,pass_face,review):
     last_time = 0
     h = 0
+    play_state = {'pause_count': 0, 'pause_start_time': 0.0}
     # 判断是否完成任务
     while True:
         time.sleep(1)
@@ -272,7 +268,7 @@ def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_titl
             total_time = element.text
             if total_time == '' or total_time == '0:00':
                 total_time='1'
-            check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe)
+            check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe, play_state)
             last_time = current_time
             if current_time == total_time and not review:
                 if h == 0:
@@ -291,9 +287,6 @@ def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_titl
             elif current_time == total_time and review:
                 print(color.yellow('视频已播放完毕'), flush=True)
                 break
-            if lock_screen:
-                pyautogui.move(20, 0, )
-                pyautogui.move(-20, 0)
     return True
 
 def study_page(driver,course_name,lock_screen,API,video_title_choice,pass_vido,speed,pass_face,review):
@@ -308,7 +301,7 @@ def study_page(driver,course_name,lock_screen,API,video_title_choice,pass_vido,s
         if review:
             print(color.red('复习模式，重新刷视频'),flush=True)
         else:
-            pyautogui.scroll(-250)
+            driver.execute_script("window.scrollBy(0, 250)")
             print(color.green('视频已完成,点击下一节'),flush=True)
             return
 
@@ -364,8 +357,6 @@ def study_page(driver,course_name,lock_screen,API,video_title_choice,pass_vido,s
             print(color.yellow('请不要将窗口最小化，这有可能导致脚本异常\n视频播放完毕会自动跳转\n正在观看视频中……'),flush=True)
             driver.switch_to.default_content()
             driver.switch_to.frame('iframe')
-            b = 0
-            pause_start_time = 0  # 添加变量记录暂停开始时间
             check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_title_choice,speed,pass_face,review)
             save_record(driver, course_name, time, vido_iframe, '视频')
         driver.switch_to.default_content()

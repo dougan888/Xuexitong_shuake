@@ -3,6 +3,7 @@
 # This software is provided for non-commercial use only.
 # For more information, see the LICENSE file in the root directory of this project.
 
+import random
 import time
 from selenium.webdriver.common.by import By
 
@@ -27,6 +28,7 @@ class PPT(Common):
         print(color.green(f"共有{len(img_list)}张PPT"), flush=True)
         for i in range(len(img_list)):
             self.driver.execute_script("window.scrollBy(0,2000)")
+            time.sleep(random.uniform(0.6, 1.4))
         print(color.green("已看完PPT"), flush=True)
         time.sleep(2)
         self.driver.switch_to.parent_frame()

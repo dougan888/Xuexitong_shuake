@@ -1,0 +1,4 @@
+# 构建 macOS .app / .dmg 所需依赖
+# 安装: pip install -r requirements.txt -r requirements-build.txt
+
+pyinstaller>=6.10.0

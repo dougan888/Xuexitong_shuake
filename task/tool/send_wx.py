@@ -5,11 +5,13 @@
 
 import logging
 import traceback
+from core.paths import data_path
 
 
 def send_error(txt):
+    log_path = data_path('error.log', ensure_parent=True)
     # 配置日志记录
-    logging.basicConfig(level=logging.ERROR, filename='error.log', filemode='w',
+    logging.basicConfig(level=logging.ERROR, filename=log_path, filemode='w',
                         format='%(asctime)s - %(levelname)s: %(message)s',encoding='utf-8')
     logging.error(txt)
 

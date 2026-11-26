@@ -1,0 +1,26 @@
+# Python & venv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDE & macOS
+.idea/
+.vscode/
+.DS_Store
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec.bak
+
+# Runtime logs, caches, cookies & user credentials
+*.log
+*.pkl
+*.tmp
+task/record/*.txt
+task/record/*.pkl
+task/xxt/data/
+task/tool/email_notify_state.json
+task/tool/*.pkl

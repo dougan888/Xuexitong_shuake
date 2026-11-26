@@ -2,6 +2,7 @@
 # All rights reserved.
 # This software is provided for non-commercial use only.
 # For more information, see the LICENSE file in the root directory of this project.
+import ast
 import random
 import time
 import re
@@ -11,6 +12,7 @@ import traceback
 from selenium.common import NoSuchElementException
 from selenium.webdriver.common.by import By
 
+from core.paths import data_path
 from task.tool.common import turn_page, Common, save_process
 from task.tool.no_secret import DecodeSecret
 from task.tool import color
@@ -20,8 +22,24 @@ from task.tool.ai_wen_da import main,AnswerAPI,Question
 from task.tool.DeepSeekAsk import DeepSeekAsk
 from task.tool.send_wx import send_error
 
+def _safe_parse_answer_list(val):
+    if isinstance(val, list):
+        return val
+    if not isinstance(val, str):
+        return []
+    text = val.strip()
+    if not text:
+        return []
+    try:
+        parsed = ast.literal_eval(text)
+        if isinstance(parsed, list):
+            return [str(x) for x in parsed]
+        return [str(parsed)]
+    except (ValueError, SyntaxError):
+        return [text]
 # 设置默认编码为UTF-8
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+if hasattr(sys.stdout, 'buffer') and (getattr(sys.stdout, 'encoding', '') or '').lower() != 'utf-8':
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 
 
@@ -159,7 +177,7 @@ class Answer:
                     print(color.red(f'第{i+1}题搜索失败：{e}'), flush=True)
 
                 if type(self.answer_list) is str:
-                    self.answer_list = eval(self.answer_list)
+                    self.answer_list = _safe_parse_answer_list(self.answer_list)
                 if not self.answer_list:
                     try:
                         self.answer_list = asyncio.run(
@@ -170,7 +188,7 @@ class Answer:
                         else:
                             print(color.red(f'第{i+1}题搜索失败：{e}'), flush=True)
                     if type(self.answer_list) is str:
-                        self.answer_list = eval(self.answer_list)
+                        self.answer_list = _safe_parse_answer_list(self.answer_list)
             elif self.work_choice!='随机答题':
                 self.answer_list=[]
             elif self.work_choice=='随机答题':
@@ -355,8 +373,9 @@ class Answer:
         self.driver.switch_to.frame('iframe')
         self.driver.switch_to.frame(self.frame)
         self.driver.switch_to.frame('frame_content')
+        score_file = data_path('task', 'record', f'《{self.course_name}》的成绩记录.txt', ensure_parent=True)
         try:
-            f = open(fr'task\record\《{self.course_name}》的成绩记录.txt', 'a', encoding='utf-8')
+            f = open(score_file, 'a', encoding='utf-8')
             element = self.driver.find_element(By.CSS_SELECTOR, '.achievement i')
             score = element.text
         except:

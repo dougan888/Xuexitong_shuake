@@ -6,6 +6,7 @@ import base64
 import hashlib
 import re
 import os
+import tempfile
 from xml.dom.minidom import parse
 
 import unicodedata
@@ -15,6 +16,7 @@ import unicodedata
 from selenium.webdriver.common.by import By
 from fontTools.ttLib import TTFont
 
+from core.paths import resource_path
 from task.tool import file
 
 
@@ -28,7 +30,7 @@ class DecodeSecret:
         if statusCode not in (0, 1, 2):
             raise Exception("实例化 DecodeSecret 对象时传入错误参数 " + str(statusCode) + ",可传入数据有：0, 1, 2")
         self._statusCode = statusCode
-        self.font_dict_name = r"task\tool\font_dict.txt"
+        self.font_dict_name = resource_path("task", "tool", "font_dict.txt")
         self._secret_dict = {}
         self._font_dict = {}
         self._setFontDict()
@@ -72,35 +74,30 @@ class DecodeSecret:
     """
 
     def _setSecretDict(self, fontFace):
-        ttf_temp_path = ".temp.ttf"  # 临时文件 temp.ttf 存放路径
-        xml_temp_path = ".temp.xml"  # 临时文件 temp.xml 存放路径
-
-        # 将 fontFace 解析为 temp.ttf 文件，再把temp.ttf 文件解析为 temp.xml 文件
         b = base64.b64decode(fontFace)
-        with open(ttf_temp_path, "wb") as f:
-            f.write(b)
-        font = TTFont(ttf_temp_path)
-        font.saveXML(xml_temp_path)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ttf_temp_path = os.path.join(tmpdir, "temp.ttf")
+            xml_temp_path = os.path.join(tmpdir, "temp.xml")
 
-        # 将字的十进制code和字形信息映射在 self._secret_dict 中
-        domTree = parse(xml_temp_path)
-        rootNode = domTree.documentElement
-        ttglyph_list = rootNode.getElementsByTagName("TTGlyph")
-        for ttglyph in ttglyph_list:
-            name = ttglyph.getAttribute('name')
-            if name == ".notdef":
-                continue
-            code = int(re.findall("uni(.*)", name)[0], 16)  # 10进制的值
-            ttglyphStr = ""
-            contour_list = ttglyph.getElementsByTagName("contour")
-            for contour in contour_list:
-                ttglyphStr += contour.toxml()
-            value = hashlib.md5(ttglyphStr.encode(encoding="utf-8")).hexdigest()
-            self._secret_dict[code] = value
+            with open(ttf_temp_path, "wb") as f:
+                f.write(b)
+            font = TTFont(ttf_temp_path)
+            font.saveXML(xml_temp_path)
 
-        # 删除临时文件
-        os.remove(ttf_temp_path)
-        os.remove(xml_temp_path)
+            domTree = parse(xml_temp_path)
+            rootNode = domTree.documentElement
+            ttglyph_list = rootNode.getElementsByTagName("TTGlyph")
+            for ttglyph in ttglyph_list:
+                name = ttglyph.getAttribute('name')
+                if name == ".notdef":
+                    continue
+                code = int(re.findall("uni(.*)", name)[0], 16)
+                ttglyphStr = ""
+                contour_list = ttglyph.getElementsByTagName("contour")
+                for contour in contour_list:
+                    ttglyphStr += contour.toxml()
+                value = hashlib.md5(ttglyphStr.encode(encoding="utf-8")).hexdigest()
+                self._secret_dict[code] = value
 
     """
     函数功能：读取 font_dict.txt 中的数据

@@ -13,6 +13,7 @@ from PIL import Image
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.wait import WebDriverWait
 
+from core.paths import data_path
 from task.tool import color
 import pickle
 import json
@@ -40,22 +41,27 @@ def check_face(driver,face_url,face_class='popDiv wid640 faceCollectQrPop popCla
 
 def get_cookie(driver,file_name='cookies',course_name=''):
     try:
-        pickle.dump(driver.get_cookies(), open(rf'task/tool/{file_name}.pkl', 'wb'))
+        cookie_path = data_path('task', 'tool', f'{file_name}.pkl', ensure_parent=True)
+        with open(cookie_path, 'wb') as f:
+            pickle.dump(driver.get_cookies(), f)
         if file_name=='face_cookies':
-            with open(rf'task/tool/face_url.json', 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                data[course_name] = driver.current_url
-                # print(data['face_url'], flush=True)
-                json.dump(data, open(rf'task/tool/face_url.json', 'w', encoding='utf-8'))
+            face_url_path = data_path('task', 'tool', 'face_url.json', ensure_parent=True)
+            try:
+                with open(face_url_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+            except (FileNotFoundError, json.JSONDecodeError):
+                data = {}
+            data[course_name] = driver.current_url
+            with open(face_url_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
         return True
     except PermissionError:
-        print(color.red('请在关闭该窗口后，再右键点击刷课程序用管理员权限打开'))
+        print(color.red('权限不足：无法写入 Cookie 文件，请检查配置目录权限'))
         return False
     except Exception :
         print(color.red(f'获取cookie失败'),flush=True)
         error_msg = traceback.format_exc()
-        send_error(
-            "\n作者只解决打赏用户提交的问题，请在赞助后将截图与报错信息一同发送至作者邮箱2022865286@qq.com,未赞助的用户请自行查看用户须知文件自行解决\n" + error_msg)
+        send_error(error_msg)
         return True
 
 def auto_login_with_cookies(driver,file_name='cookies', url='https://i.chaoxing.com',face_class='popDiv wid640 faceCollectQrPop popClass'):
@@ -65,7 +71,9 @@ def auto_login_with_cookies(driver,file_name='cookies', url='https://i.chaoxing.
         # 清除可能存在的旧cookie
         # driver.delete_all_cookies()
         try:
-            cookies = pickle.load(open(rf'task/tool/{file_name}.pkl', 'rb'))
+            cookie_path = data_path('task', 'tool', f'{file_name}.pkl')
+            with open(cookie_path, 'rb') as f:
+                cookies = pickle.load(f)
         except:
             return False
         print(color.green('正在尝试自动跳过。。。'),flush=True)
@@ -116,8 +124,7 @@ def auto_login_with_cookies(driver,file_name='cookies', url='https://i.chaoxing.
     except Exception as e:
         print(color.red(f"自动登录过程中出错"),flush=True)
         error_msg = traceback.format_exc()
-        send_error(
-            "\n作者只解决打赏用户提交的问题，请在赞助后将截图与报错信息一同发送至作者邮箱2022865286@qq.com,未赞助的用户请自行查看用户须知文件自行解决\n" + error_msg)
+        send_error(error_msg)
         return False
 
 class ChaoxingFaceBypass:
@@ -144,6 +151,8 @@ class ChaoxingFaceBypass:
         self.driver = driver
         self.verbose = verbose
         self.http = requests.Session()
+        self.http.trust_env = False
+        self.http.proxies = {}
         self.last_qr_url = None
         self.is_processing = False
 
@@ -582,9 +591,13 @@ def delete_face_popup(driver,pass_face,class_name='maskDiv1 chapterVideoFaceQrMa
             return
         else:
             if 'maskDiv1' not in class_name:
-                with open(rf'task/tool/face_url.json', 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    face_url = data.get(class_name, '')
+                face_url_path = data_path('task', 'tool', 'face_url.json', ensure_parent=True)
+                try:
+                    with open(face_url_path, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                except (FileNotFoundError, json.JSONDecodeError):
+                    data = {}
+                face_url = data.get(class_name, '')
                 check_face(driver, face_url, course_name=class_name)
                 check_face(driver, face_url, face_class='maskDiv', course_name=class_name)
             else:

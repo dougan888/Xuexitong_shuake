@@ -25,6 +25,7 @@ import webbrowser
 
 import customtkinter as ctk
 
+from core.platform_utils import ui_font
 from task.tool import mailer
 
 
@@ -69,10 +70,10 @@ class EmailNotifyDialog:
         body.pack(fill=tk.BOTH, expand=True, padx=20, pady=16)
         body.grid_columnconfigure(1, weight=1)
 
-        ctk.CTkLabel(body, text='📧  邮箱通知', font=('Microsoft YaHei', 17, 'bold'),
+        ctk.CTkLabel(body, text='📧  邮箱通知', font=ui_font(17, 'bold'),
                      anchor='w').grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 4))
         ctk.CTkLabel(body, text='开启后：开始刷课、完成一个章节、程序报错时都会发邮件提醒。',
-                     font=('Microsoft YaHei', 11), text_color='#6B7280',
+                     font=ui_font(11), text_color='#6B7280',
                      anchor='w', justify='left', wraplength=500).grid(
             row=1, column=0, columnspan=3, sticky='w', pady=(0, 12))
 
@@ -85,7 +86,7 @@ class EmailNotifyDialog:
         self.provider_entry.grid(row=2, column=1, columnspan=2, sticky='ew', pady=6)
 
         self.hint_label = ctk.CTkLabel(
-            body, text='', font=('Microsoft YaHei', 11), text_color='#6B7280',
+            body, text='', font=ui_font(11), text_color='#6B7280',
             anchor='w', justify='left', wraplength=500)
         self.hint_label.grid(row=3, column=0, columnspan=3, sticky='w', pady=(0, 10))
 
@@ -106,12 +107,12 @@ class EmailNotifyDialog:
         self.code_btn_frame.grid(row=5, column=2, sticky='w', padx=(6, 0), pady=6)
 
         self.eye_btn = ctk.CTkButton(self.code_btn_frame, text='显示', width=48, height=28,
-                                     corner_radius=6, font=('Microsoft YaHei', 11),
+                                     corner_radius=6, font=ui_font(11),
                                      fg_color='transparent', hover_color='#E5E7EB',
                                      text_color='#6B7280', command=self._toggle_show)
         self.eye_btn.pack(side='left', padx=(0, 4))
         self.help_btn = ctk.CTkButton(self.code_btn_frame, text='📖 教程', width=76, height=28,
-                                      corner_radius=6, font=('Microsoft YaHei', 11),
+                                      corner_radius=6, font=ui_font(11),
                                       fg_color=accent, hover_color=accent_hover,
                                       text_color='#FFFFFF', command=self._open_help)
         self.help_btn.pack(side='left')
@@ -139,7 +140,7 @@ class EmailNotifyDialog:
 
         # 状态提示
         self.status_label = ctk.CTkLabel(
-            body, text='', font=('Microsoft YaHei', 11), anchor='w',
+            body, text='', font=ui_font(11), anchor='w',
             justify='left', wraplength=500, text_color='#6B7280')
         self.status_label.grid(row=8, column=0, columnspan=3, sticky='w', pady=(10, 6))
 
@@ -147,17 +148,17 @@ class EmailNotifyDialog:
         bottom = ctk.CTkFrame(body, fg_color='transparent')
         bottom.grid(row=9, column=0, columnspan=3, sticky='ew', pady=(6, 0))
         self.test_btn = ctk.CTkButton(bottom, text='测试并保存', height=40, corner_radius=8,
-                                      font=('Microsoft YaHei', 13, 'bold'),
+                                      font=ui_font(13, 'bold'),
                                       fg_color=accent, hover_color=accent_hover,
                                       text_color='#FFFFFF', command=self._test_and_save)
         self.test_btn.pack(side='left', padx=(0, 8))
         self.save_btn = ctk.CTkButton(bottom, text='仅保存', height=40, width=96, corner_radius=8,
-                                      font=('Microsoft YaHei', 12),
+                                      font=ui_font(12),
                                       fg_color='transparent', hover_color='#E5E7EB',
                                       text_color='#374151', command=self._save_only)
         self.save_btn.pack(side='left', padx=(0, 8))
         self.cancel_btn = ctk.CTkButton(bottom, text='取消', height=40, width=80, corner_radius=8,
-                                        font=('Microsoft YaHei', 12),
+                                        font=ui_font(12),
                                         fg_color='transparent', hover_color='#E5E7EB',
                                         text_color='#6B7280', command=self.win.destroy)
         self.cancel_btn.pack(side='right')

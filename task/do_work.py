@@ -120,6 +120,7 @@ class do_work(Answer):
         for title_num in self.num_answer_dit.keys():
             self.finish_title(title_num)
             time.sleep(0.5)
+        self.save_elements = []
         try:
             self.save_elements = self.driver.find_element(By.ID, 'submitFocus').find_elements(By.TAG_NAME, 'a')
             print(color.red('暂时保存，AI答题不一定完全正确，请自行确认后再提交'), flush=True)

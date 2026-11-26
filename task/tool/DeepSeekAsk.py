@@ -5,8 +5,9 @@
 
 import re
 
-from task.tool import color
 from openai import OpenAI
+from core.no_proxy import create_direct_httpx_client
+from task.tool import color
 
 
 def DeepSeekAsk(API_KEY, title ,_type):
@@ -53,7 +54,11 @@ def DeepSeekAsk(API_KEY, title ,_type):
 
     if 'sk-' in API_KEY:
         message = {"role": "user", "content": prompt}
-        client = OpenAI(api_key=API_KEY, base_url="https://api.deepseek.com")
+        client = OpenAI(
+            api_key=API_KEY,
+            base_url="https://api.deepseek.com",
+            http_client=create_direct_httpx_client(30.0),
+        )
         response = client.chat.completions.create(
             model='deepseek-flash',
             messages=[message],

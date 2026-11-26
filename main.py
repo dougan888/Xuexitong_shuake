@@ -4,22 +4,27 @@
 # For more information, see the LICENSE file in the root directory of this project.
 
 #打包python -m PyInstaller --onefile --collect-all selenium main.py
+import argparse
 import json
+import random
 import re
-import pickle
 import time
 import traceback
-import pyautogui
+
+from core.no_proxy import disable_all_proxies
+
+disable_all_proxies()
 from selenium.common import NoSuchDriverException, NoSuchWindowException, WebDriverException, \
     ElementNotInteractableException, SessionNotCreatedException, NoSuchElementException, \
     ElementClickInterceptedException
-from selenium.webdriver import ActionChains
 from selenium.webdriver.common.by import By
-from selenium import webdriver
 
+from core.browser_engine import apply_playback_speed, create_driver
+from core.config_manager import ConfigManager
+from core.keep_awake import KeepAwake
+from core.paths import data_path
 from task.finish_vote import finish_vote
 from task.tool.common import save_process
-from core.config_manager import ConfigManager
 from task.tool.face import get_cookie,auto_login_with_cookies,delete_face_popup
 from task.finish_dicussion import finish_discussion
 from task.play_audio import play_audio
@@ -93,9 +98,13 @@ def save_course_lst(driver,class_name,course_elements,phone_number):
             print(color.red(f'获取课程列表失败'), flush=True)
         else:
             try:
-                with open(r'task/tool/course_name.json', 'r', encoding='utf-8') as f:
-                    dit = json.load(f)
-                with open(r'task/tool/course_name.json', 'w', encoding='utf-8') as f:
+                course_name_file = data_path('task', 'tool', 'course_name.json', ensure_parent=True)
+                try:
+                    with open(course_name_file, 'r', encoding='utf-8') as f:
+                        dit = json.load(f)
+                except (FileNotFoundError, json.JSONDecodeError):
+                    dit = {}
+                with open(course_name_file, 'w', encoding='utf-8') as f:
                     new_list = dit.get(phone_number,[]) + course_list
                     # 去重
                     new_list = list(set(new_list))
@@ -140,7 +149,7 @@ def choice_course(driver, course_name,speed,task_type,phone_number):
             time.sleep(0.5)  # 稍等滚动动画完成
             element.click()
             time.sleep(1)
-        except NoSuchElementException and ElementNotInteractableException:
+        except (NoSuchElementException, ElementNotInteractableException):
             try:
                 driver.find_element(By.CSS_SELECTOR, '[title*="首页"]').click()
                 time.sleep(1)
@@ -540,16 +549,12 @@ def set_speed(speed,driver):
         return
     print(color.blue(f'调节倍数为：{speed}X'), flush=True)
     try:
-        speed=int(speed)-1
-        # body = driver.find_element(By.TAG_NAME, 'div')
-        # body.click()
-        for i in range(int(speed)*10):
-            pyautogui.press('d')
-            action=ActionChains(driver)
-            action.send_keys('d').perform()
-            time.sleep(0.1)
-        print(color.green('调节成功'), flush=True)
-        condition=False
+        if apply_playback_speed(driver, speed):
+            print(color.green('调节成功'), flush=True)
+            condition = False
+        else:
+            print(color.yellow('调节失败：当前页面暂未就绪'), flush=True)
+            condition = True
     except Exception as e:
         print(color.yellow(f'调节失败{e}'), flush=True)
         condition=True
@@ -637,7 +642,7 @@ chapter_name=''
 def check_chapter_active(driver,multi_device):
     """判断该章节是否正在被学习"""
     global chapter_name
-    record_path = fr'task\record\studying_record.txt'
+    record_path = data_path('task', 'record', 'studying_record.txt', ensure_parent=True)
     if not multi_device:
         return True
     try:
@@ -660,7 +665,7 @@ def check_chapter_active(driver,multi_device):
 
 def delete_record():
     """删除该章节的正在学习记录"""
-    record_path = fr'task\record\studying_record.txt'
+    record_path = data_path('task', 'record', 'studying_record.txt')
     try:
         with open(record_path, 'r', encoding='utf-8') as f:
             content = f.read()
@@ -745,76 +750,59 @@ def run(driver,choice,course_name,API,lock_screen,pass_face,video_title_choice,
         else:
             delete_face_popup(driver,pass_face)
             fold(driver)
-        time.sleep(1)
+        time.sleep(random.uniform(1.0, 2.2))
 
 def start_browser(browser,driver_path,speed):
     print(color.green('启动浏览器中...'), flush=True)
-    if browser == 'chrome':
-        from selenium.webdriver.chrome.service import Service
-        from selenium.webdriver.chrome.options import Options
-    else:
-        from selenium.webdriver.edge.service import Service
-        from selenium.webdriver.edge.options import Options
-    # 创建Driver服务
-    service = Service(driver_path)
-    options = Options()
-    options.add_argument("--disable-blink-features=AutomationControlled")  # 禁用自动化控制提示
-    if speed!='1':
-        options.add_extension(r"task\tool\speed.crx")
-    options.add_extension(r"task\tool\chrome-extension.crx")
-    options.add_argument("--enable-extensions")
-    options.add_argument("--disable-web-security")
-
-    if browser == 'chrome':
-        driver = webdriver.Chrome(service=service, options=options)
-    else:
-        # 初始化Chrome浏览器
-        driver = webdriver.Edge(service=service, options=options)
-
-    driver.implicitly_wait(2)
-    return driver
+    return create_driver(browser, driver_path, speed=speed, mute_audio=True)
 
 
 
 def main(browser, driver_path, phone_number, password, choice, course_lst,API,after_finish_question,lock_screen,
          speed, task_type,homework,pass_face,video_title_choice,discussion_choice,pass_vido,multi_device,review):
     driver = start_browser(browser, driver_path,speed)
-    # time.sleep(20)
-    login_study(driver, phone_number, password)
-    # 登录成功后通知：已开始刷课
-    # 多端模式下每门课一个子进程、会陆续启动，由 GUI 在最后一门课启动时统一发一封，
-    # 这里就不再各自发信了（否则会收到"开始刷课"×课程数）。
-    if not multi_device:
-        _mail_notify(mailer.notify_start, course_lst, task_type)
-    for course_name in course_lst:
-        delete_record()
-        choice_course(driver, course_name, speed,  task_type,phone_number)
-        turn_page(driver, course_name)
-        experience(driver)
-        delete_face_popup(driver,pass_face,course_name)
+    awake = KeepAwake()
+    if lock_screen:
+        awake.start()
+    try:
+        login_study(driver, phone_number, password)
+        if not multi_device:
+            _mail_notify(mailer.notify_start, course_lst, task_type)
+        for course_name in course_lst:
+            delete_record()
+            choice_course(driver, course_name, speed,  task_type,phone_number)
+            turn_page(driver, course_name)
+            experience(driver)
+            delete_face_popup(driver,pass_face,course_name)
 
-        if find_mission(driver,task_type,speed,course_name,review):
-            if task_type=='作业':
-                do_work(driver,course_name,homework,API)
-                # return
-            else:
-                turn_page(driver, '学生学习页面')
+            if find_mission(driver,task_type,speed,course_name,review):
+                if task_type=='作业':
+                    do_work(driver,course_name,homework,API)
+                else:
+                    turn_page(driver, '学生学习页面')
 
-                if multi_device:
-                    monitor = DisableMonitor(driver)
-                    monitor.enable()
+                    if multi_device:
+                        monitor = DisableMonitor(driver)
+                        monitor.enable()
 
-                delete_face_popup(driver,pass_face)
-                fold(driver)
-                pyautogui.hotkey('ctrl', 'm')
-                run(driver, choice, course_name, API, lock_screen, pass_face,video_title_choice,discussion_choice,
-                after_finish_question,pass_vido,speed,multi_device,review)
-        elif task_type != '作业':
-            # find_mission 返回 False 说明该课程所有任务点都已完成
-            print(color.green(f'{course_name} 所有任务点均已完成'), flush=True)
-            _mail_notify(mailer.notify_course_done, course_name, _course_progress(course_name))
-        driver.close()
-        turn_page(driver, '个人空间')
+                    delete_face_popup(driver,pass_face)
+                    fold(driver)
+                    run(driver, choice, course_name, API, lock_screen, pass_face,video_title_choice,discussion_choice,
+                    after_finish_question,pass_vido,speed,multi_device,review)
+            elif task_type != '作业':
+                print(color.green(f'{course_name} 所有任务点均已完成'), flush=True)
+                _mail_notify(mailer.notify_course_done, course_name, _course_progress(course_name))
+            try:
+                driver.close()
+                turn_page(driver, '个人空间')
+            except Exception:
+                pass
+    finally:
+        awake.stop()
+        try:
+            driver.quit()
+        except Exception:
+            pass
 
 
 def extract_browser_versions(error_text):
@@ -901,7 +889,7 @@ def parse_versions_from_text(error_text):
 
     return versions
 
-def run_main():
+def run_main(course_override=None):
     account_info = {}
     try:
         # 用 ConfigManager 读配置：多端模式下 GUI 会反复重写该文件，
@@ -909,19 +897,22 @@ def run_main():
         account_info = ConfigManager().load_account()
         if not account_info:
             raise Exception('读取 account_info.json 失败，请重新保存设置后再试')
+        courses = [course_override] if course_override else account_info['cour']
+        if course_override:
+            account_info = dict(account_info)
+            account_info['cour'] = courses
         main(account_info['browser'], account_info['driver_path'], account_info['phone_number'], account_info['password'],
-             account_info['choice'], account_info['cour'],account_info['API'],account_info['after_finish_question'],
+             account_info['choice'], courses,account_info['API'],account_info['after_finish_question'],
              account_info['lock_screen'],account_info['speed'],account_info['task_type'],account_info['homework'],
              account_info['pass_face'],account_info['video_title_choice'],account_info['discussion_choice'],
-             account_info['pass_vido'],account_info['multi_device'],account_info['review'])
+             account_info['pass_vido'],account_info['multi_device'],account_info.get('review', 0))
     except NoSuchWindowException as e:
         print(color.red('❌ 窗口意外关闭'),flush=True)
         _mail_notify(mailer.notify_error, '窗口意外关闭', traceback.format_exc(),
                      _course_context(account_info))
     except SessionNotCreatedException as e:
         error_msg = traceback.format_exc()
-        send_error(
-            "\n作者只解决打赏用户提交的问题，请在赞助后将截图与报错信息一同发送至作者邮箱2022865286@qq.com,未赞助的用户请自行前往官网查看解决办法自行解决\n" + error_msg)
+        send_error(error_msg)
         _mail_notify(mailer.notify_error, '浏览器驱动异常', error_msg, _course_context(account_info))
         # 执行分析
         result = parse_versions_from_text(error_msg)
@@ -933,16 +924,19 @@ def run_main():
         else:
             print(color.red('❌ 出错了，具体原因请前往错误日志查看'),flush=True)
             error_msg = traceback.format_exc()
-            send_error("\n作者只解决打赏用户提交的问题，请在赞助后将截图与报错信息一同发送至作者邮箱2022865286@qq.com,未赞助的用户请自行前往官网查看解决办法自行解决\n"+error_msg)
+            send_error(error_msg)
             _mail_notify(mailer.notify_error, '浏览器运行异常', error_msg, _course_context(account_info))
     except PermissionError:
-        print(color.red('请关闭该窗口后，再右键点击刷课程序用管理员权限打开'))
-        _mail_notify(mailer.notify_error, '权限不足', '请以管理员权限运行程序', _course_context(account_info))
+        print(color.red('权限不足：请检查配置与浏览器驱动读写/执行权限'))
+        _mail_notify(mailer.notify_error, '权限不足', '请检查配置与浏览器驱动权限', _course_context(account_info))
     except Exception as e:
         error_msg = traceback.format_exc()
-        send_error("\n作者只解决打赏用户提交的问题，请在赞助后将截图与报错信息一同发送至作者邮箱2022865286@qq.com,未赞助的用户请自行前往官网查看解决办法自行解决\n"+error_msg)
+        send_error(error_msg)
         _mail_notify(mailer.notify_error, '程序异常', error_msg, _course_context(account_info))
         print(color.red('❌ 出错了，具体原因请前往错误日志查看'),flush=True)
 
 if __name__ == '__main__':
-    run_main()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--course', default=None)
+    args, _unknown = parser.parse_known_args()
+    run_main(course_override=args.course)

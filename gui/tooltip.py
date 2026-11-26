@@ -4,6 +4,7 @@
 # For more information, see the LICENSE file in the root directory of this project.
 """"悬停提示组件"""
 import tkinter as tk
+from core.platform_utils import ui_font
 
 class ToolTip:
     def __init__(self, widget, text):
@@ -22,7 +23,7 @@ class ToolTip:
         self.tip_window.wm_attributes("-topmost", True)
         label = tk.Label(self.tip_window, text=self.text, justify='left',
                          background="#ffffe0", relief='solid', borderwidth=1,
-                         font=("微软雅黑", 10))
+                         font=ui_font(10))
         label.pack()
 
     def hide_tip(self, event=None):

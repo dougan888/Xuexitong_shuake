@@ -6,6 +6,7 @@
 import time
 from selenium.webdriver.common.by import By
 
+from task.play_audio import parse_duration_seconds
 from task.tool.common import Common,turn_page
 
 class Live(Common):
@@ -37,9 +38,8 @@ class Live(Common):
         #静音
         self.driver.find_element(By.CLASS_NAME, "vjs-mute-control").click()
         #计算直播时长的90%
-        duration_00=int(duration.split(':')[-1])*60+int(duration.split(':')[0])
-        # print('直播时长的90%:',duration_00*0.9,flush=True)
-        time.sleep(duration_00)
+        duration_00 = parse_duration_seconds(duration)
+        time.sleep(max(1, duration_00))
         self.driver.close()
         turn_page(self.driver, '学生学习页面')
 

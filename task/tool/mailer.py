@@ -31,6 +31,7 @@ from email.mime.text import MIMEText
 from email.utils import formatdate
 
 from core.config_manager import ConfigManager
+from core.paths import data_path
 
 # ---------------------------------------------------------------- 服务商预设
 # ssl=True  -> SMTP_SSL（一般 465）
@@ -158,7 +159,7 @@ def resolve_server(cfg):
 # ---------------------------------------------------------------- 发送节流
 # 多端模式下每门课一个子进程，会同时调用 notify_start；用一个状态文件做节流，
 # 避免一次启动收到好几封"已开始"邮件。某个通知发不出去也不影响主流程。
-STATE_PATH = 'task/tool/email_notify_state.json'
+STATE_PATH = data_path('task', 'tool', 'email_notify_state.json', ensure_parent=True)
 
 
 def _load_state():

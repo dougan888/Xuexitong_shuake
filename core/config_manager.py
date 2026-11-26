@@ -7,20 +7,21 @@ import json
 import os
 import time
 
-class ConfigManager:
-    ACCOUNT_PATH = r'task/tool/account_info.json'
-    COURSE_PATH = r'task/tool/course_name.json'
-    VERSION_PATH = r'task/tool/version_info'
-    HELP_PATH = r'task/tool/Help.txt'
-    COURSE_PROCESS_PATH = r'task/tool/course_process.json'
+from core.paths import data_path, ensure_data_initialized, resource_path
 
+
+class ConfigManager:
     def __init__(self):
+        ensure_data_initialized()
+        self.ACCOUNT_PATH = data_path("task", "tool", "account_info.json", ensure_parent=True)
+        self.COURSE_PATH = data_path("task", "tool", "course_name.json", ensure_parent=True)
+        self.COURSE_PROCESS_PATH = data_path("task", "tool", "course_process.json", ensure_parent=True)
+        self.VERSION_PATH = resource_path("task", "tool", "version_info")
+        self.HELP_PATH = resource_path("task", "tool", "Help.txt")
         self._account_info = {}
 
     # ========== 账户信息 ==========
     def load_account(self) -> dict:
-        # 多端模式下 GUI 会不断重写 account_info.json，子进程可能读到写了一半的文件；
-        # 这里重试几次，避免因为偶发的 JSONDecodeError 把邮箱配置当成"未开启"。
         for attempt in range(4):
             try:
                 with open(self.ACCOUNT_PATH, 'r', encoding='utf-8') as f:
@@ -38,6 +39,9 @@ class ConfigManager:
     @staticmethod
     def _atomic_write(path, data):
         """先写临时文件再替换，避免其它进程读到半个 JSON"""
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         tmp = f'{path}.{os.getpid()}.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -48,6 +52,7 @@ class ConfigManager:
     def save_account(self, account_info: dict) -> bool:
         try:
             self._atomic_write(self.ACCOUNT_PATH, account_info)
+            self._account_info = dict(account_info)
             return True
         except (PermissionError, OSError):
             return False
@@ -72,8 +77,7 @@ class ConfigManager:
             data = {}
         existing = data.get(phone_number, [])
         data[phone_number] = list(set(existing + courses))
-        with open(self.COURSE_PATH, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        self._atomic_write(self.COURSE_PATH, data)
 
     # ========== 邮箱通知 ==========
     EMAIL_FIELDS = {
@@ -147,17 +151,16 @@ class ConfigManager:
                 return f.read()
         except FileNotFoundError:
             return '帮助文档未找到'
+
     def get_course_process(self) -> dict:
         try:
             with open(self.COURSE_PROCESS_PATH, 'r', encoding='utf-8') as f:
                 return json.load(f)
-
         except (FileNotFoundError, json.JSONDecodeError):
             return {}
 
     def count_video_records(self) -> int:
-        import os
-        record_dir = 'task/record'
+        record_dir = data_path('task', 'record')
         if not os.path.isdir(record_dir):
             return 0
         total = 0

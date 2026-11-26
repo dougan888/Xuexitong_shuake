@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import messagebox
 from PIL import Image
 import customtkinter as ctk
+from core.paths import resource_path
 
 class SponsorPanel:
     def __init__(self, parent, get_font, get_colors, root):
@@ -46,7 +47,7 @@ class SponsorPanel:
                                      fg_color='transparent')
         self.qr_label.grid(row=3, column=0, columnspan=2, padx=20, pady=(10, 5))
 
-        self.money_image = Image.open(r"task/img/money.png")
+        self.money_image = Image.open(resource_path("task", "img", "money.png"))
         self.money_photo = ctk.CTkImage(self.money_image, size=(280, 320))
         self.qr_image = ctk.CTkLabel(self.parent, text='', image=self.money_photo, fg_color='transparent')
         self.qr_image.grid(row=4, column=0, columnspan=2, padx=20, pady=(0, 10))

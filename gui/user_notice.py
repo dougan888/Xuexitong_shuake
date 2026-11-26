@@ -5,6 +5,7 @@
 """用户须知弹窗"""
 import tkinter as tk
 import webbrowser
+from core.platform_utils import position_window_safely, set_window_icon, ui_font
 
 NOTICE_TEXT = """欢迎使用学习通刷课程序！
     【重要声明】
@@ -36,9 +37,10 @@ class UserNotice:
         notice_window.transient(self.root)
         notice_window.grab_set()
         notice_window.wm_attributes("-topmost", True)
+        set_window_icon(notice_window)
 
         text_widget = tk.Text(notice_window, wrap=tk.WORD,
-                              font=("微软雅黑", 12), height=16, width=65)
+                              font=ui_font(12), height=16, width=65)
         text_widget.insert(tk.END, NOTICE_TEXT)
         text_widget.config(state=tk.DISABLED)
         text_widget.grid(row=0, column=0, padx=10, pady=10)
@@ -48,22 +50,19 @@ class UserNotice:
 
         self.confirm_button = tk.Button(
             button_frame, text=f"确认 ({self.remaining_time}s)",
-            width=7, height=1, font=("微软雅黑", 13),
+            width=9, height=1, font=ui_font(13),
             state=tk.DISABLED, command=lambda: self._confirm(notice_window))
         cancel_button = tk.Button(
             button_frame, width=6, height=1, text="取消",
             command=lambda: self._cancel(notice_window),
-            font=("微软雅黑", 13))
+            font=ui_font(13))
 
         self.confirm_button.pack(side=tk.LEFT, padx=10)
         cancel_button.pack(side=tk.LEFT, padx=10)
 
         self._countdown(notice_window)
 
-        notice_window.update_idletasks()
-        x = (notice_window.winfo_screenwidth() // 2) - (notice_window.winfo_width() // 2)
-        y = (notice_window.winfo_screenheight() // 2) - (notice_window.winfo_height() // 2)
-        notice_window.geometry(f"+{x}+{y}")
+        position_window_safely(notice_window)
         notice_window.protocol("WM_DELETE_WINDOW", lambda: None)
 
     def _countdown(self, window):

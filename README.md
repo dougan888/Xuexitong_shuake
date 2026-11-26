@@ -1,114 +1,71 @@
-# 学习通刷课脚本（[**详细教程**](https://mortal004.github.io/xuexitong-tutorial/)）
+# 学习通刷课工具（macOS 适配版）
 
-## 前言
+> **声明与致谢**：本项目是基于开源项目 [**Mortal004/Xuexitong_shuake**](https://github.com/Mortal004/Xuexitong_shuake)（同步自上游最新源码提交 `6a33252` / Release `26.11.26`）改造的 macOS 跨平台适配下游版。**原作者为 [Mortal004](https://github.com/Mortal004)**，原版使用教程见 [**官方教程**](https://mortal004.github.io/xuexitong-tutorial/)。本项目严格遵循原仓库 [LICENSE](LICENSE) 开源协议，仅供个人学习与技术交流使用，**严禁任何商业用途、售卖或引流**。
 
-注：代码部分已经同步更新，[**Github/release**](https://github.com/Mortal004/Xuexitong_shuake/releases)中也是最新版本（编辑于2026年11月16日）
+---
 
-希望各位大学生在使用此脚本时，能合理安排学习与刷课的时间，切勿过度依赖，真正掌握知识才是最重要的。
+## 本下游版（macOS）相比原版的核心优化
 
-这个脚本并非为了逃避学习，而是希望利用技术手段，将我从繁琐的刷课流程中解放出来，将更多精力投入到真正有价值的学习和思考中。当然，我也深知技术是一把双刃剑，使用该脚本需要遵守学校相关规定，并合理规划学习时间，切勿本末倒置。
+在完整保留原版全部学习任务功能的前提下，进行了全面稳定性、安全与防检测改造：
 
-## 项目简介
+1. **低风控无扩展浏览器引擎（兼容最新 Chrome / Edge）**
+   - 移除新版 Chrome 已禁止的 `.crx` 侧载扩展及 `pyautogui` 模拟按键依赖，改用 Chromium CDP 注入隐藏 `navigator.webdriver`、模拟 `window.chrome` 与中文语言特征、温和屏蔽切屏失焦暂停，并在页面内平滑控制与自动降级 `<video>` 倍速。
+   - 移除 `--disable-web-security` 启动参数以消除浏览器风险提示，使用 `--mute-audio` 实现零权限静音。
+   - 接入 Selenium 4 内置 **Selenium Manager**，默认选择「自动选择（推荐）」+「自动管理（无需填写）」即可自动匹配并下载对应架构驱动。
+2. **全局强制不走任何代理（适配日常开 VPN 场景）**
+   - 进程启动第一时间清除环境变量代理并禁用 `urllib`、`requests`、`httpx` 系统代理检测，自动化浏览器强制添加 `--no-proxy-server --proxy-bypass-list=*`，确保开着 VPN / 系统代理时学习通与 DeepSeek 请求依然直连、不触发异地 IP 风控。
+   - *注：若开启 VPN 的 TUN 虚拟网卡全局模式，建议在 VPN 规则中对 `chaoxing.com` 与 `xuexitong.com` 配置 `DIRECT` 分流。*
+3. **安全审计与原版稳定性 Bug 修复**
+   - 修复 `task/quiz_ai.py` 使用 `eval()` 解析响应导致的潜在 RCE 安全风险，改为安全的 `ast.literal_eval()`。
+   - 修复设置页点击“自动完成作业”触发未定义方法的崩溃、音频/直播时长解析错误、问卷确认按钮 `find_elements` 列表误调用 `.click()`、作业保存元素未初始化等原版隐患；PPT 翻页与章节切换增加自然随机间隔。
+4. **原生 `caffeinate` 防休眠 & 线程/进程安全**
+   - 开启「防锁屏」调用 macOS 原生 `caffeinate -dimsu -w <pid>`，零权限、不抢鼠标，结束自动释放。
+   - 日志改用 `queue.Queue` + 主线程刷新消除 Cocoa 跨线程闪退；子进程运行在独立进程组（`start_new_session=True`），结束或退出时干净清理驱动进程且不误杀主界面。
+   - 已移除启动倒计时弹窗、自动检查更新弹窗及内置赞助页面，界面更清爽；内置「帮助」页已同步更新为 macOS 专属指南。
 
-本项目旨在通过模拟用户观看视频的行为，自动在学习通上完成刷课任务。主要功能包括：
-- **定时自动刷课**：使用 Selenium 库实现网页自动化操作，模拟真实用户观看视频行为，并支持调节视频播放倍速，最高可至 16 倍速，并且可以自主设定开始与结束刷课的时间。
-- **邮箱报送**：开启邮箱通知后，开始刷课、完成章节、课程结束和程序报错都会自动发送邮件提醒，附课程名称与实时进度，多端模式也能按课程分别告知。
-- **自动签到**：支持在任意地点完成定位签到和普通签到，打破地理限制，无需手动操作即可完成考勤。
-- **复习模式**：可以刷学习时长以及次数。
-- **连续刷多门课程**：支持最多连续刷3门课程，一门课程刷完后不再需要手动切换下一科，全程自动操作。
-- **同时刷多门课程**：支持最多同时刷一个账号下的3门课程，只需在设置中打开多端学习，但除非是特别紧急，一般不建议开启。
-- **刷题功能**：现在已经可以支持使用deepseek进行搜题，并且加入了一些免费题库，会优先在免费题库中检索答案，然后再用deepseek AI回答。
-- **自动跳过人脸认证**：所有的人脸认证都可以自动跳过，无需手动操作。
-- **自动做作业**：现在也可以自动做作业了，只需要在设置中配置好deepseek API的密钥，就可以自动做作业了。
-- **自动刷直播、自动播放音频、自动回复讨论、自动播放ppt**：全都支持自动化操作。
-- **课程进度可实时查看**：在主页点击刷课记录即可查看课程学习进度。
-- **可视化控制**：借助 customtkinter 库搭建可视化窗口，用于控制程序运行和显示输出信息。
-- **辅助操作**：利用 pyautogui 库实现对鼠标和键盘的自动操作。
-- **更新检测**：通过 requests 库检测项目更新。
-- **彩色输出**：通过 colorama 库实现终端彩色输出效果。
+---
 
-## 环境要求
+## 安装与使用（免环境 `.dmg`）
 
-- Python 3.x
-- 对应浏览器的驱动（例如 Chrome、edge ），请下载与所选浏览器版本匹配的驱动，并在脚本中正确配置驱动路径。
+1. 前往 [**Releases 下载页**](https://github.com/dougan888/Xuexitong_shuake/releases) 下载对应芯片架构的安装包：
+   - **Apple Silicon（M1/M2/M3/M4 等）**：`XuexitongShuake-macOS-arm64.dmg`
+   - **Intel Mac**：通过仓库 GitHub Actions 工作流构建 `XuexitongShuake-macOS-x86_64.dmg`
+2. 双击打开 `.dmg`，将 **`学习通刷课.app`** 拖入 **`Applications（应用程序）`**。
+3. 确保本机已安装 **Google Chrome** 或 **Microsoft Edge** 浏览器。
+4. **首次打开放行**：由于未购买付费 Apple 开发者签名，首次双击若提示“无法打开”或“已损坏”，请按任一方式放行：
+   - 在终端执行一次：
+     ```bash
+     xattr -cr "/Applications/学习通刷课.app"
+     ```
+   - 或按住 `Control` 键点击应用图标 → 选择「打开」。
 
-### 所需 Python 库
+---
 
-请确保已安装以下依赖库：
+## 源码运行与自行构建 `.dmg`
 
-- selenium
-- pyautogui
-- requests
-- customtkinter
-- colorama
-- openai
-
-安装示例（使用 pip）：
+需要 Python 3.12（带完整 Tcl/Tk）：
 
 ```bash
-pip install selenium pyautogui requests colorama customtkinter openai
+brew install python@3.12 python-tk@3.12
+/opt/homebrew/opt/python@3.12/bin/python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt -r requirements-build.txt
+
+# 源码运行
+.venv/bin/python start.py
+
+# 运行兼容性与安全测试
+.venv/bin/python -m unittest discover -s tests -v
+
+# 构建 .app 与 .dmg
+bash packaging/macos/build_dmg.sh
 ```
 
-## 配置说明
+本仓库已配置 GitHub Actions 工作流（`.github/workflows/build-macos.yml`），推送至 GitHub 或打 `v*` 标签即可自动在 `macos-15`（arm64）与 `macos-15-intel`（x86_64）上构建双架构 `.dmg`。
 
-1. **浏览器驱动**  
-   请先自行下载与您所使用浏览器版本一致的驱动，并将驱动路径在脚本中正确配置。例如：  
-   - [Chrome 驱动下载](https://googlechromelabs.github.io/chrome-for-testing/)
-   - [edge 驱动下载](https://developer.microsoft.com/zh-cn/microsoft-edge/tools/webdriver?form=MA13LH&exp=e00)
+---
 
-2. **设置页面**  
-   在运行脚本之前，请先进入设置页面，填写相关信息（如账号、密码、其他必要配置等），以确保脚本正常运行。
+## 免责声明与开源协议
 
-## 使用说明
-
-1. **运行程序**  
-   在配置好环境和相关参数后，直接运行脚本即可启动可视化窗口。窗口中会显示程序的运行状态及输出信息。
-
-2. **自动刷课**  
-   - 选择自动刷课功能后，脚本将自动模拟用户观看视频。
-   - 可在设置中调节视频播放倍速（最高支持 16 倍速）。
-
-3. **刷题功能**  
-   - 现在仅支持deepseek官网购买的API，后续会考虑加入其他API。
-
-
-
-## 下载已打包的文件
-1. [**Github/release**](https://github.com/Mortal004/Xuexitong_shuake/releases)
-2. [ **迅雷网盘**](https://pan.xunlei.com/s/VP5_9N46J5V-tJUBCXXpVEaLA1?pwd=9egr#) 
-3. [**夸克网盘**](https://pan.quark.cn/s/8ff80d48d6c1)
-4. [**百度网盘**](https://pan.baidu.com/s/1sBJDAzHq6dUqwrxLsRqMtA?pwd=1234)
-
-## 注意事项
-
-- **刷题功能稳定性**：目前刷题功能稳定性尚未达到完美状态，答案仅供参考，请自行判断题目难度及答案正确性。
-- **依赖浏览器驱动**：请务必下载并使用与浏览器版本匹配的驱动，否则可能导致脚本无法正常运行。
-- **合理使用**：本脚本仅为辅助工具，请勿过度依赖，确保自己的学习效率和质量。
-
-## 免责声明
-
-- 本项目仅供学习和研究使用，开发者不对使用本脚本引起的任何后果负责。
-- 使用者应遵守学习通的相关规定，避免因违规操作导致账号封禁或其他风险。
-- 本脚本中涉及的所有自动化操作均出于对技术的探索，使用过程中出现的任何法律、经济或其他风险均由使用者自行承担。
-
-## 贡献
-
-欢迎大家提交 issue 和 pull request，共同完善这个项目。如果你有好的建议或发现 Bug，请及时反馈。
-
-## 联系方式
-
-如有任何问题或建议，欢迎通过以下方式联系：
-- **Email**:2022865286@qq.com
-- 或在 [GitHub Issues](https://github.com/Mortal004/Xuexitong_shuake/issues) 中留言
-- 或在 [GitHub Discussion](https://github.com/Mortal004/Xuexitong_shuake/discussions) 中交流，不论是脚本的问题、建议、体验、评价都可可以在这分享，期待你的留言
-
-
-希望这个项目能为你的学习和研究带来帮助，祝你使用愉快！
-
-<a href="https://www.star-history.com/#Mortal004/Xuexitong_shuake&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mortal004/Xuexitong_shuake&amp;type=Date&amp;transparent=true&amp;theme=dark">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Mortal004/Xuexitong_shuake&amp;type=Date&amp;transparent=true">
-    <img src="https://api.star-history.com/svg?repos=Mortal004/Xuexitong_shuake&amp;type=Date&amp;transparent=true" alt="Star History Chart">
-  </picture>
-</a>
+- 原项目作者：[Mortal004](https://github.com/Mortal004) ｜ 原项目地址：<https://github.com/Mortal004/Xuexitong_shuake>
+- 本项目仅供个人学习与技术研究使用，使用者应遵守学校及相关平台规定，因使用本软件产生的任何后果由使用者自行承担。
+- 遵循原仓库 [LICENSE](LICENSE) 协议（非商业用途限制，保留原作者版权声明）。

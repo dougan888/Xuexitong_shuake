@@ -14,6 +14,7 @@ import pickle
 import os
 import asyncio
 import ast
+from core.paths import data_path
 from task.tool.DeepSeekAsk import DeepSeekAsk
 
 
@@ -49,7 +50,8 @@ class Cache:
             'expire': int(time.time()) + expire if expire > 0 else 0
         }
         try:
-            with open(fr'task\record\cache_{key}.pkl', 'wb') as f:
+            cache_file = data_path('task', 'record', f'cache_{key}.pkl', ensure_parent=True)
+            with open(cache_file, 'wb') as f:
                 pickle.dump(cache_data, f)
         except Exception as e:
             print(f"缓存设置失败: {e}")
@@ -58,11 +60,13 @@ class Cache:
     @staticmethod
     def get(key: str, default: Any = None) -> Any:
         """获取缓存"""
+        cache_file = data_path('task', 'record', f'cache_{key}.pkl')
         try:
-            with open(fr'task\record\cache_{key}.pkl', 'rb') as f:
+            with open(cache_file, 'rb') as f:
                 cache_data = pickle.load(f)
                 if cache_data['expire'] > 0 and cache_data['expire'] < time.time():
-                    os.remove(f'cache_{key}.pkl')
+                    if os.path.exists(cache_file):
+                        os.remove(cache_file)
                     return default
                 return cache_data['value']
         except FileNotFoundError:
@@ -306,7 +310,7 @@ class AnswerAPI:
         }
         start_time = time.time()
         try:
-            response = requests.post(url, headers=headers, data=data)
+            response = requests.post(url, headers=headers, data=data, timeout=10)
             response.raise_for_status()  # 检查HTTP错误
 
             result = response.json()

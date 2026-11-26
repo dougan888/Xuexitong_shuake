@@ -32,6 +32,8 @@ class XXTClient:
         self.name = name or uid
         self.timeout = timeout
         self.session = requests.Session()
+        self.session.trust_env = False
+        self.session.proxies = {}
         self.session.headers["Accept-Language"] = constants.ACCEPT_LANG
         self._cookie_items: List[str] = parse_cookie_text(cookies)
 

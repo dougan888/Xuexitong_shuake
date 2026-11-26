@@ -1,0 +1,128 @@
+name: Build macOS App and DMG
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-compat:
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12 with Tkinter
+        run: |
+          set -e
+          for p in \
+            "/usr/local/opt/python@3.12/bin/python3.12" \
+            "/opt/homebrew/opt/python@3.12/bin/python3.12" \
+            "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12" \
+            "$(command -v python3.12 || true)"; do
+            if [ -n "$p" ] && [ -x "$p" ] && "$p" -c "import tkinter" >/dev/null 2>&1; then
+              echo "PY_BIN=$p" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 brew install python@3.12 python-tk@3.12 || true
+          echo "PY_BIN=$(brew --prefix python@3.12)/bin/python3.12" >> "$GITHUB_ENV"
+
+      - name: Install dependencies and run tests
+        run: |
+          "$PY_BIN" -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/pip install -r requirements.txt
+          .venv/bin/python -m compileall -q core gui task start.py main.py
+          .venv/bin/python -m unittest discover -s tests -v
+
+  build-macos:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12 with Tkinter
+        run: |
+          set -e
+          find_py312_tk() {
+            for p in \
+              "/opt/homebrew/opt/python@3.12/bin/python3.12" \
+              "/usr/local/opt/python@3.12/bin/python3.12" \
+              "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12" \
+              "$(command -v python3.12 || true)"; do
+              if [ -n "$p" ] && [ -x "$p" ] && "$p" -c "import tkinter" >/dev/null 2>&1; then
+                echo "$p"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          PY_BIN="$(find_py312_tk || true)"
+          if [ -z "$PY_BIN" ]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 brew install python@3.12 python-tk@3.12 || true
+            PY_PREFIX="$(brew --prefix python@3.12 2>/dev/null || true)"
+            if [ -n "$PY_PREFIX" ] && [ -x "$PY_PREFIX/bin/python3.12" ]; then
+              PY_BIN="$PY_PREFIX/bin/python3.12"
+            else
+              PY_BIN="$(find_py312_tk || true)"
+            fi
+          fi
+
+          if [ -z "$PY_BIN" ] || ! "$PY_BIN" -c "import tkinter; print('TK_OK:', tkinter.TkVersion)"; then
+            echo "无法获取可用的 Python 3.12 + Tkinter 环境" >&2
+            exit 1
+          fi
+          echo "PY_BIN=$PY_BIN" >> "$GITHUB_ENV"
+
+      - name: Create venv and install dependencies
+        run: |
+          "$PY_BIN" -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Run compatibility tests
+        run: |
+          .venv/bin/python -m compileall -q core gui task start.py main.py
+          .venv/bin/python -m unittest discover -s tests -v
+
+      - name: Build .app and .dmg
+        run: |
+          bash packaging/macos/build_dmg.sh
+
+      - name: Smoke test bundled .app
+        run: |
+          env -i HOME="$HOME" PATH="/usr/bin:/bin" "dist/学习通刷课.app/Contents/MacOS/学习通刷课" --self-check
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XuexitongShuake-macOS-${{ matrix.arch }}
+          path: dist/*.dmg
+
+      - name: Upload DMG to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/*.dmg --clobber
+          fi

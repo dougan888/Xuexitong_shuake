@@ -13,7 +13,8 @@ from task.tool import color
 
 
 # 修改 stdout 编码为 UTF-8
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+if hasattr(sys.stdout, 'buffer') and (getattr(sys.stdout, 'encoding', '') or '').lower() != 'utf-8':
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 # 自定义文件
 class NoFoundAnswerException(Exception):
     """
