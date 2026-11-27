@@ -16,7 +16,7 @@ from core.no_proxy import disable_all_proxies
 disable_all_proxies()
 from selenium.common import NoSuchDriverException, NoSuchWindowException, WebDriverException, \
     ElementNotInteractableException, SessionNotCreatedException, NoSuchElementException, \
-    ElementClickInterceptedException
+    ElementClickInterceptedException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
 from core.browser_engine import apply_playback_speed, create_driver
@@ -561,12 +561,11 @@ def set_speed(speed,driver):
 
 def page_message(driver):
     """检测页面内容类型，返回包含视频、PPT、测验、直播、讨论、音频、阅读的字典"""
-    # 内容类型配置：(名称, 查找方式, 选择器)
     CONTENT_TYPES = [
         ('视频', By.CSS_SELECTOR, '[class="ans-attach-online ans-insertvideo-online"]'),
         ('ppt', By.CSS_SELECTOR, '[class="ans-attach-online insertdoc-online-ppt"]'),
         ('ppt', By.CSS_SELECTOR, '[class="ans-attach-online insertdoc-online-pdf"]'),
-        ('测验', By.XPATH, '//iframe[@src="/ananas/modules/work/index.html?v=2025-1028-1629&castscreen=0"]'),
+        ('测验', By.CSS_SELECTOR, 'iframe[src^="/ananas/modules/work/index.html"]'),
         ('直播', By.CSS_SELECTOR, '[src^="/ananas/modules/live/index.html"]'),
         ('讨论', By.CSS_SELECTOR, '[src^="/ananas/modules/insertbbs/index.html"]'),
         ('音频', By.CSS_SELECTOR, '[class="ans-attach-online ans-insertaudio"]'),
@@ -578,64 +577,136 @@ def page_message(driver):
     driver.switch_to.default_content()
     page_message_dict = {}
 
-    original_wait = driver.timeouts.implicit_wait  # 保存原始等待时间
+    original_wait = driver.timeouts.implicit_wait
     driver.implicitly_wait(0)
 
     try:
-        iframe = driver.find_element(By.ID, 'iframe')
+        iframe = None
+        for _ in range(10):
+            try:
+                iframe = driver.find_element(By.ID, 'iframe')
+                break
+            except NoSuchElementException:
+                time.sleep(0.3)
+        if iframe is None:
+            return page_message_dict
         driver.switch_to.frame(iframe)
 
-        for name, by, selector in CONTENT_TYPES:
-            if name in page_message_dict:
-                continue  # 已找到的类型跳过
-            try:
-                driver.find_element(by, selector)
-                page_message_dict[name] = selector
-            except NoSuchElementException:
-                pass
+        for attempt in range(7):
+            for name, by, selector in CONTENT_TYPES:
+                if name in page_message_dict:
+                    continue
+                try:
+                    driver.find_element(by, selector)
+                    page_message_dict[name] = selector
+                except NoSuchElementException:
+                    pass
+            if page_message_dict or attempt == 6:
+                break
+            time.sleep(0.3)
     except NoSuchElementException:
         pass
     finally:
-        driver.implicitly_wait(original_wait)  # 恢复原始等待时间
+        driver.implicitly_wait(original_wait)
 
     return page_message_dict
 
 course_finished = False
+_stuck_next_count = 0
+
+
+def _hide_floating_widgets(driver):
+    """隐藏可能遮挡右下角「下一节」按钮的 AI 助教等悬浮气泡。"""
+    try:
+        driver.execute_script("""
+            document.querySelectorAll('.ai-assistant, .ai-helper, #aiAssistant, [class*="aiHelper"], [class*="assistant-float"], [class*="chat-float"]').forEach(el => {
+                el.style.pointerEvents = 'none';
+            });
+        """)
+    except Exception:
+        pass
+
+
 def click_next_page(driver, pass_face):
-    """点击下一页按钮，处理各种异常情况"""
-    global error_num, course_finished
+    """点击下一页按钮，处理各种异常与原地卡页死循环"""
+    global error_num, course_finished, _stuck_next_count
     course_finished = False
     NEXT_PAGE_XPATH = '//*[@id="prevNextFocusNext"]'
+    before_url = ''
+    try:
+        before_url = driver.current_url
+    except Exception:
+        pass
+    _hide_floating_widgets(driver)
+
+    clicked = False
     try:
         driver.find_element(By.XPATH, NEXT_PAGE_XPATH).click()
-        return True
+        clicked = True
     except ElementNotInteractableException:
         course_finished = True
+        _stuck_next_count = 0
         print(color.red('🎉 🎉 该课程全部已完结，撒花！！！'), flush=True)
         return False
-    except ElementClickInterceptedException:
-    #     print(color.red('点击被拦截，尝试将浏览器最大化,如果还是报错，请在下次打开浏览器后手动把浏览器最大化'), flush=True)
-    #     driver.maximize_window()
-        time.sleep(1)
-        driver.execute_script("arguments[0].click();", driver.find_element(By.XPATH, NEXT_PAGE_XPATH))
+    except (ElementClickInterceptedException, StaleElementReferenceException):
+        for _ in range(3):
+            time.sleep(0.8)
+            try:
+                btn = driver.find_element(By.XPATH, NEXT_PAGE_XPATH)
+                driver.execute_script("arguments[0].click();", btn)
+                clicked = True
+                break
+            except ElementNotInteractableException:
+                course_finished = True
+                _stuck_next_count = 0
+                print(color.red('🎉 🎉 该课程全部已完结，撒花！！！'), flush=True)
+                return False
+            except (StaleElementReferenceException, ElementClickInterceptedException, NoSuchElementException):
+                continue
     except NoSuchElementException:
         print(color.red('加载中...'), flush=True)
         driver.implicitly_wait(5)
-        error_num+=1
-        if error_num==6:
+        error_num += 1
+        if error_num == 6:
             print(color.red('❌ 出错次数过多'), flush=True)
             _mail_notify(mailer.notify_error, '连续出错次数过多',
                          '点击「下一节」连续失败 6 次，已停止本门课程')
             return False
         try:
             driver.find_element(By.XPATH, NEXT_PAGE_XPATH).click()
-        except Exception as e:
+            clicked = True
+        except Exception:
             driver.refresh()
-            print(color.red(f'出错了，刷新一下'), flush=True)
-            delete_face_popup(driver,pass_face)
+            print(color.red('出错了，刷新一下'), flush=True)
+            delete_face_popup(driver, pass_face)
             fold(driver)
         finally:
             driver.implicitly_wait(2)
+
+    if clicked:
+        try:
+            driver.find_element(By.XPATH, '//*[@id="mainid"]/div[1]/div/div[3]/a[2]').click()
+        except Exception:
+            pass
+        if before_url:
+            url_changed = False
+            for _ in range(8):
+                time.sleep(0.3)
+                try:
+                    if driver.current_url != before_url:
+                        url_changed = True
+                        break
+                except Exception:
+                    break
+            if url_changed:
+                _stuck_next_count = 0
+            else:
+                _stuck_next_count += 1
+                if _stuck_next_count >= 3:
+                    course_finished = True
+                    _stuck_next_count = 0
+                    print(color.red('🎉 已到达课程末尾（或无更多可跳转章节），结束本门课程'), flush=True)
+                    return False
     return True
 
 chapter_name=''

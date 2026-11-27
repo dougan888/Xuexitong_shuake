@@ -240,16 +240,15 @@ def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_titl
         # handle_video_error_alert(driver)
         driver.switch_to.default_content()
         driver.switch_to.frame('iframe')
-        elements2 = driver.find_elements(By.CLASS_NAME, 'ans-job-icon-clear ')
-        element2 = elements2[i]
-        # 定位到该元素的上一级（父元素）
-        parent_element2 = element2.find_element(By.XPATH, "..")
-        # 获取 parent_element2 的class值
-        parent_element2_class = parent_element2.get_attribute("class")
-        txt = element2.get_attribute('aria-label')
-        # print(parent_element2_class, flush=True)
-        if (txt == '任务点已完成' or 'ans-attach-ct ans-job-finished' in parent_element2_class) and not review:
-            # pyautogui.scroll(-250)
+        elements2 = driver.find_elements(By.CSS_SELECTOR, '.ans-job-icon-clear, .ans-job-icon')
+        parent_element2_class = ''
+        txt = ''
+        if i < len(elements2):
+            element2 = elements2[i]
+            parent_element2 = element2.find_element(By.XPATH, "..")
+            parent_element2_class = parent_element2.get_attribute("class") or ''
+            txt = element2.get_attribute('aria-label') or ''
+        if (txt == '任务点已完成' or 'ans-job-finished' in parent_element2_class) and not review:
             print(color.green(f'已完成第{i + 1}个视频'), flush=True)
             time_end = time.time()
             print(color.green('总共耗费了%.2f秒.' % (time_end - time_start)), flush=True)
@@ -290,78 +289,86 @@ def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_titl
                 break
     return True
 
-def study_page(driver,course_name,lock_screen,API,video_title_choice,pass_vido,speed,pass_face,review):
+def _play_video_iframe(driver, idx, vido_iframe, course_name, lock_screen, API, video_title_choice, pass_vido, speed, pass_face, review):
+    driver.execute_script("arguments[0].scrollIntoView();", vido_iframe)
+    driver.switch_to.frame(vido_iframe)
+    print(color.green(f'开始播放第{idx + 1}个视频'), flush=True)
+    time_start = time.time()
+    try:
+        driver.find_element(By.CLASS_NAME, 'vjs-big-play-button').click()
+    except Exception:
+        pass
+    driver.switch_to.default_content()
+    delete_face_popup(driver, pass_face)
+    driver.switch_to.frame('iframe')
+    driver.switch_to.frame(vido_iframe)
+
+    try:
+        driver.find_element(By.CLASS_NAME, 'writeNote_vid_blue').click()
+    except Exception:
+        pass
+    try:
+        print(color.blue('调节音量'), flush=True)
+        driver.find_element(By.XPATH, '//*[@id="video"]/div[6]/div[6]').click()
+        print(color.green('调节成功'), flush=True)
+    except Exception:
+        print(color.yellow('未找到音量，或已经调节'), flush=True)
+
+    time.sleep(1)
+    element = driver.find_element(By.CLASS_NAME, 'vjs-duration-display')
+    total_time = element.text
+    if total_time == '' or total_time == '0:00':
+        print(color.red('获取视频总时长失败'), flush=True)
+    else:
+        print(color.green(f'该视频总时长为：{total_time}'), flush=True)
+    click_video_progress_end(driver, pass_vido)
+    print(color.yellow('请不要将窗口最小化，这有可能导致脚本异常\n视频播放完毕会自动跳转\n正在观看视频中……'), flush=True)
+    driver.switch_to.default_content()
+    driver.switch_to.frame('iframe')
+    check_vido_finish(driver, idx, time_start, vido_iframe, lock_screen, API, video_title_choice, speed, pass_face, review)
+    save_record(driver, course_name, time, vido_iframe, '视频')
+
+
+def study_page(driver, course_name, lock_screen, API, video_title_choice, pass_vido, speed, pass_face, review):
     global drag_progress_condition
     driver.switch_to.default_content()
     driver.switch_to.frame('iframe')
-    try:
-        # 判断是否完成任务
-        elements1 = driver.find_elements(By.CLASS_NAME, 'ans-job-icon-clear ')
-        print(color.magenta(f'已检测到{len(elements1)}个视频包含有任务点'),flush=True)
-    except:
-        if review:
-            print(color.red('复习模式，重新刷视频'),flush=True)
-        else:
-            driver.execute_script("window.scrollBy(0, 250)")
-            print(color.green('视频已完成,点击下一节'),flush=True)
-            return
+    elements1 = driver.find_elements(By.CSS_SELECTOR, '.ans-job-icon-clear, .ans-job-icon')
+    print(color.magenta(f'已检测到{len(elements1)}个视频包含有任务点'), flush=True)
 
-    for i in range(len(elements1)):
+    if not elements1 and review:
+        video_iframes = driver.find_elements(
+            By.CSS_SELECTOR, 'iframe.ans-insertvideo-online, iframe[src*="/ananas/modules/video/"]'
+        )
+        if video_iframes:
+            print(color.red('复习模式，重新刷视频'), flush=True)
+            for idx, vido_iframe in enumerate(video_iframes):
+                drag_progress_condition = True
+                _play_video_iframe(driver, idx, vido_iframe, course_name, lock_screen, API,
+                                   video_title_choice, pass_vido, speed, pass_face, review)
+                driver.switch_to.default_content()
+                driver.switch_to.frame('iframe')
+        print(color.green('所有视频均已完成'), flush=True)
+        return
+
+    for i, element1 in enumerate(elements1):
         drag_progress_condition = True
-        element1=elements1[i]
-        # 定位到该元素的上一级（父元素）
         parent_element = element1.find_element(By.XPATH, "..")
         try:
-            # 获取 parent_element 的class值
-            parent_element_class=parent_element.get_attribute("class")
-            txt = element1.get_attribute('aria-label')
-        except:
+            parent_element_class = parent_element.get_attribute("class") or ''
+            txt = element1.get_attribute('aria-label') or ''
+        except Exception:
             txt = ''
-            parent_element_class=''
-        if (txt == '任务点未完成' and 'ans-attach-ct' in parent_element_class) or review:
-            vido_iframe=element1.find_element(By.XPATH, "following-sibling::iframe[1]")
-            driver.execute_script("arguments[0].scrollIntoView();", vido_iframe)
-            driver.switch_to.frame(vido_iframe)
-            print(color.green(f'开始播放第{i + 1}个视频'),flush=True)
-            time_start=time.time()
-            try:
-                driver.find_element(By.CLASS_NAME,'vjs-big-play-button').click()
-            except:
-                pass
-            #点击我知道了
-            driver.switch_to.default_content()
-            delete_face_popup(driver,pass_face)
-            driver.switch_to.frame('iframe')
-            driver.switch_to.frame(vido_iframe)
-
-            try:
-                element=driver.find_element(By.CLASS_NAME,'writeNote_vid_blue')
-                element.click()
-            except:
-                pass
-            try:
-                print(color.blue('调节音量'), flush=True)
-                element = driver.find_element(By.XPATH, '//*[@id="video"]/div[6]/div[6]')
-                element.click()
-                print(color.green('调节成功'), flush=True)
-            except:
-                print(color.yellow('未找到音量，或已经调节'), flush=True)
-
-            time.sleep(1)
-            element=driver.find_element(By.CLASS_NAME,'vjs-duration-display')
-            total_time=element.text
-            if  total_time=='' or total_time=='0:00':
-                print(color.red('获取视频总时长失败'),flush=True)
-            else:
-                print(color.green(f'该视频总时长为：{total_time}'),flush=True)
-            click_video_progress_end(driver,pass_vido)
-            print(color.yellow('请不要将窗口最小化，这有可能导致脚本异常\n视频播放完毕会自动跳转\n正在观看视频中……'),flush=True)
-            driver.switch_to.default_content()
-            driver.switch_to.frame('iframe')
-            check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_title_choice,speed,pass_face,review)
-            save_record(driver, course_name, time, vido_iframe, '视频')
+            parent_element_class = ''
+        is_unfinished = (
+            'ans-job-finished' not in parent_element_class
+            and (txt == '任务点未完成' or 'ans-attach-ct' in parent_element_class)
+        )
+        if is_unfinished or review:
+            vido_iframe = element1.find_element(By.XPATH, "following-sibling::iframe[1]")
+            _play_video_iframe(driver, i, vido_iframe, course_name, lock_screen, API,
+                               video_title_choice, pass_vido, speed, pass_face, review)
         driver.switch_to.default_content()
-        # check_face(driver,driver.current_url,'popDiv1 wid640  faceCollectQrPopVideo  popClass faceRecognition_0')
         driver.switch_to.frame('iframe')
-    print(color.green('所有视频均已完成'),flush=True)
+    print(color.green('所有视频均已完成'), flush=True)
     return
