@@ -10,6 +10,38 @@ import time
 from core.paths import data_path, ensure_data_initialized, resource_path
 
 
+AI_PRESETS = {
+    "腾讯云 DeepSeek（知识引擎）": {
+        "base_url": "https://api.lkeap.cloud.tencent.com/v1",
+        "model": "deepseek-v3",
+        "temperature": 0.7,
+    },
+    "腾讯云 混元 (Hunyuan)": {
+        "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+        "model": "hunyuan-turbos-latest",
+        "temperature": 0.7,
+    },
+    "DeepSeek 官方": {
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "temperature": 0.7,
+    },
+    "自定义 OpenAI 兼容": {
+        "base_url": "",
+        "model": "",
+        "temperature": 0.7,
+    },
+}
+
+AI_MODE_LABEL = "AI 智能答题"
+AI_MODE_VALUES = (AI_MODE_LABEL, "DeepSeek AI")
+
+
+def is_ai_mode(val: str) -> bool:
+    """判断选项是否启用了 AI 答题（向后兼容旧版 'DeepSeek AI' 文案）。"""
+    return (val or "").strip() in AI_MODE_VALUES
+
+
 class ConfigManager:
     def __init__(self):
         ensure_data_initialized()
@@ -128,6 +160,61 @@ class ConfigManager:
                     time.sleep(0.08)
         for key, value in kwargs.items():
             field = self.EMAIL_FIELDS.get(key)
+            if field:
+                data[field] = value
+        try:
+            self._atomic_write(self.ACCOUNT_PATH, data)
+        except (PermissionError, OSError):
+            return False
+        self._account_info = data
+        return True
+
+    # ========== AI 参数配置 ==========
+    AI_FIELDS = {
+        'provider': 'ai_provider',
+        'base_url': 'ai_base_url',
+        'model': 'ai_model',
+        'api_key': 'API',
+        'temperature': 'ai_temperature',
+        'timeout': 'ai_timeout',
+    }
+
+    def get_ai_config(self) -> dict:
+        """读取 AI 接口参数配置（兼容旧版仅存 API Key 的情况）。"""
+        account = self.load_account()
+
+        def _float(key, default):
+            try:
+                val = account.get(key)
+                return float(val) if val not in (None, '') else default
+            except (TypeError, ValueError):
+                return default
+
+        return {
+            'provider': account.get('ai_provider') or 'DeepSeek 官方',
+            'base_url': (account.get('ai_base_url') or 'https://api.deepseek.com').strip(),
+            'model': (account.get('ai_model') or 'deepseek-chat').strip(),
+            'api_key': (account.get('API') or '').strip(),
+            'temperature': _float('ai_temperature', 0.7),
+            'timeout': _float('ai_timeout', 45.0),
+        }
+
+    def save_ai_config(self, **kwargs) -> bool:
+        """只更新 AI 相关字段，不动其它配置。"""
+        data = {}
+        for attempt in range(3):
+            try:
+                with open(self.ACCOUNT_PATH, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                break
+            except FileNotFoundError:
+                data = {}
+                break
+            except json.JSONDecodeError:
+                if attempt < 2:
+                    time.sleep(0.08)
+        for key, value in kwargs.items():
+            field = self.AI_FIELDS.get(key)
             if field:
                 data[field] = value
         try:

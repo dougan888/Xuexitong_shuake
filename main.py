@@ -889,7 +889,55 @@ def parse_versions_from_text(error_text):
 
     return versions
 
-def run_main(course_override=None):
+def detect_courses_only(browser, driver_path, phone_number, password):
+    """仅登录并抓取当前账号的课程列表保存到 course_name.json 后退出。"""
+    driver = start_browser(browser, driver_path, speed=1)
+    try:
+        login_study(driver, phone_number, password)
+        try:
+            driver.find_element(By.CSS_SELECTOR, '[title="新泛雅"]').click()
+            time.sleep(1)
+        except Exception:
+            try:
+                element = driver.find_element(By.CSS_SELECTOR, '[title*="课程"]')
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                time.sleep(0.5)
+                element.click()
+                time.sleep(1)
+            except Exception:
+                try:
+                    driver.find_element(By.CSS_SELECTOR, '[title*="首页"]').click()
+                    time.sleep(1)
+                except Exception:
+                    pass
+        try:
+            time.sleep(3)
+            driver.switch_to.frame('frame_content')
+            element = driver.find_element(By.CLASS_NAME, 'course-tab')
+            for el in element.find_elements(By.TAG_NAME, 'div'):
+                if el.text == '我学的课':
+                    el.click()
+                    break
+            time.sleep(1)
+        except Exception:
+            pass
+        course_elements = driver.find_elements(By.CLASS_NAME, "course-name")
+        class_name = "course-name"
+        if len(course_elements) == 0:
+            course_elements = driver.find_elements(By.CLASS_NAME, 'courseName')
+            class_name = "courseName"
+        if len(course_elements) == 0:
+            course_elements = driver.find_elements(By.CSS_SELECTOR, '[class="w_cour_txtH fl"]')
+            class_name = "w_cour_txtH fl"
+        save_course_lst(driver, class_name, course_elements, phone_number)
+    finally:
+        try:
+            driver.quit()
+        except Exception:
+            pass
+
+
+def run_main(course_override=None, detect_only=False):
     account_info = {}
     try:
         # 用 ConfigManager 读配置：多端模式下 GUI 会反复重写该文件，
@@ -897,6 +945,14 @@ def run_main(course_override=None):
         account_info = ConfigManager().load_account()
         if not account_info:
             raise Exception('读取 account_info.json 失败，请重新保存设置后再试')
+        if detect_only:
+            detect_courses_only(
+                account_info.get('browser', '自动选择（推荐）'),
+                account_info.get('driver_path', ''),
+                account_info['phone_number'],
+                account_info['password'],
+            )
+            return
         courses = [course_override] if course_override else account_info['cour']
         if course_override:
             account_info = dict(account_info)
@@ -938,5 +994,6 @@ def run_main(course_override=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--course', default=None)
+    parser.add_argument('--detect-courses', action='store_true')
     args, _unknown = parser.parse_known_args()
-    run_main(course_override=args.course)
+    run_main(course_override=args.course, detect_only=args.detect_courses)

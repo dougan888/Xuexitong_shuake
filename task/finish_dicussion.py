@@ -13,6 +13,7 @@ from selenium.webdriver.support import expected_conditions as EC
 
 from task.tool.DeepSeekAsk import DeepSeekAsk
 import time
+from core.config_manager import is_ai_mode
 from task.tool.common import Common,turn_page
 
 class Discussion(Common):
@@ -23,7 +24,7 @@ class Discussion(Common):
         self.API=API
         self.discussion_choice=discussion_choice
     def get_answer(self):
-        if self.discussion_choice == 'DeepSeek AI':
+        if is_ai_mode(self.discussion_choice):
             replay_list = self.driver.find_elements(By.CLASS_NAME, 'topicDetail_replyItem')
             if len(replay_list) > 0:
                 print(f'已检索到{len(replay_list)}条回复', flush=True)
@@ -31,7 +32,7 @@ class Discussion(Common):
                 replyContent = choice_replay.find_element(By.CLASS_NAME, 'replyContent').text
                 self.answer = [replyContent]
             else:
-                if 'sk-' in self.API:
+                if (self.API or '').strip():
                     self.answer = DeepSeekAsk(self.API, self.question, '简答题')
                 else:
                     raise Exception('请输入正确的API')

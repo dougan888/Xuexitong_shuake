@@ -30,10 +30,11 @@ def _handle_cli_modes():
         parser = argparse.ArgumentParser(add_help=False)
         parser.add_argument("--run-worker", action="store_true")
         parser.add_argument("--course", default=None)
+        parser.add_argument("--detect-courses", action="store_true")
         args, _unknown = parser.parse_known_args(sys.argv[1:])
         import main as worker_main
 
-        worker_main.run_main(course_override=args.course)
+        worker_main.run_main(course_override=args.course, detect_only=args.detect_courses)
         sys.exit(0)
 
     if "--self-check" in sys.argv:
@@ -71,6 +72,7 @@ from core.config_manager import ConfigManager
 from core.paths import data_path, ensure_data_initialized, is_frozen, is_windows, resource_path
 from core.platform_utils import (
     default_font_family,
+    install_clipboard_shortcuts,
     position_window_safely,
     set_window_icon,
     ui_font,
@@ -90,12 +92,14 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def build_worker_command(course_name=None):
+def build_worker_command(course_name=None, detect_courses=False):
     """构建跨平台（源码态 / 打包态）刷课子进程启动命令。"""
     if is_frozen():
         cmd = [sys.executable, "--run-worker"]
     else:
         cmd = [sys.executable, resource_path("main.py")]
+    if detect_courses:
+        cmd.append("--detect-courses")
     if course_name:
         cmd.extend(["--course", str(course_name)])
     return cmd
@@ -107,8 +111,7 @@ PROJECT_URL = "https://github.com/dougan888/Xuexitong_shuake"
 class Start:
     def __init__(self):
         self.announcement = (
-            "本软件基于 Mortal004/Xuexitong_shuake 改编的 macOS 适配版"
-            "（仅供个人学习交流，严禁商用/引流，后果自负）"
+            "适配维护：豆干 (dougan888)  |  基于 Mortal004/Xuexitong_shuake 改编  |  仅供学习交流，严禁商用"
         )
         self.lab_lst = []
         self.thread = None
@@ -152,7 +155,7 @@ class Start:
                 version_info = f.read().strip()
         except FileNotFoundError:
             version_info = ''
-        self.root.title(f'学习通刷课 {version_info}'.strip())
+        self.root.title(f'学习通刷课 · macOS 版 {version_info}'.strip())
 
         self.main_frame = ctk.CTkFrame(self.root, fg_color=self.frame_fg_color, corner_radius=0)
         self.set_frame = ctk.CTkFrame(self.root, fg_color=self.frame_fg_color, corner_radius=0)
@@ -164,6 +167,7 @@ class Start:
 
         self.root.resizable(False, False)
         set_window_icon(self.root)
+        install_clipboard_shortcuts(self.root)
         self.root.attributes('-alpha', 1)
         self.root.protocol("WM_DELETE_WINDOW", self._on_app_close)
 
@@ -254,23 +258,26 @@ class Start:
 
         self.project_link_btn = ctk.CTkButton(
             self.label_frame,
-            text=f"📦 项目地址：{PROJECT_URL}",
+            text=f"📦 学习通刷课 macOS 版 · {PROJECT_URL}",
             fg_color='transparent',
             hover_color=self.button_hover_color,
             text_color=self.button_color,
-            font=self.font,
+            font=ui_font(13, "bold"),
             anchor='w',
             height=24,
             cursor='hand2',
             command=lambda: webbrowser.open(PROJECT_URL),
         )
-        self.project_link_btn.grid(row=0, column=0, columnspan=3, padx=5, pady=(4, 0), sticky=tk.W)
-        self.announcement_text = ctk.CTkTextbox(
-            self.label_frame, font=self.font, fg_color='transparent', height=48, width=450
+        self.project_link_btn.grid(row=0, column=0, columnspan=3, padx=8, pady=(6, 0), sticky=tk.W)
+        self.announcement_label = ctk.CTkLabel(
+            self.label_frame,
+            text=self.announcement,
+            font=ui_font(11),
+            text_color="#475569",
+            fg_color="transparent",
+            anchor="w",
         )
-        self.announcement_text.insert(tk.END, self.announcement)
-        self.announcement_text.configure(state=tk.DISABLED)
-        self.announcement_text.grid(row=1, column=0, columnspan=3, sticky=tk.W + tk.E, padx=5, pady=0)
+        self.announcement_label.grid(row=1, column=0, columnspan=3, sticky=tk.W + tk.E, padx=12, pady=(0, 6))
 
         # ---------------- 主页 ----------------
         self.start_button = ctk.CTkButton(
@@ -403,6 +410,8 @@ class Start:
             get_theme=self._get_theme,
             root=self.root,
             _timer=self._timer,
+            on_courses_updated=self._on_courses_updated,
+            detect_cmd_builder=lambda: build_worker_command(detect_courses=True),
         )
 
         self.combobox_lst = [self.change_theme, self.course_score_entry, self.course_vido_entry]
@@ -783,6 +792,11 @@ class Start:
         self.thread = threading.Thread(target=read_output, args=(text_box,), daemon=True)
         self.thread.start()
 
+    def _on_courses_updated(self, names):
+        self.data = list(names)
+        self.course_score_entry.configure(values=tuple(self.data))
+        self.course_vido_entry.configure(values=tuple(self.data))
+
     def check_info(self):
         self.account_info = self.config.load_account()
         if not self.account_info.get('phone_number', ''):
@@ -790,6 +804,15 @@ class Start:
                 '警告',
                 message='请在设置页面填写相关信息并点击“保存设置”后再试。',
             )
+            return False
+        courses = [c for c in self.account_info.get('cour', []) if str(c).strip()]
+        if not courses:
+            if tk.messagebox.askyesno(
+                '尚未选择课程',
+                '您还没有选择要刷的课程，是否现在自动检测您的课程列表？',
+            ):
+                self.change_page('设置', self.set_frame)
+                self.root.after(150, self.settings_panel.detect_courses)
             return False
         return True
 

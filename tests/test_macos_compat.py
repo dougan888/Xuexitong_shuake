@@ -119,6 +119,104 @@ class TestMacOSCompatibility(unittest.TestCase):
         self.assertEqual(parse_duration_seconds("-30:05"), 1805)
         self.assertEqual(parse_duration_seconds("1:02:30"), 3750)
 
+    def test_custom_ai_config_and_think_stripping(self):
+        import tempfile
+        from core.config_manager import ConfigManager, is_ai_mode
+        from task.tool.DeepSeekAsk import _strip_think_tags, _resolve_ai_params
+
+        self.assertTrue(is_ai_mode("AI 智能答题"))
+        self.assertTrue(is_ai_mode("DeepSeek AI"))
+        self.assertFalse(is_ai_mode("随机答题"))
+
+        raw = "<think>\n推理过程\n</think>\n[\"A\"]"
+        self.assertEqual(_strip_think_tags(raw), '["A"]')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch.dict(os.environ, {"XUEXITONG_DATA_DIR": tmpdir}):
+                cm = ConfigManager()
+                ok = cm.save_ai_config(
+                    provider="腾讯云 DeepSeek（知识引擎）",
+                    base_url="https://api.lkeap.cloud.tencent.com/v1",
+                    model="deepseek-v3",
+                    api_key="tencent-custom-token-12345",
+                    temperature=0.5,
+                    timeout=30.0,
+                )
+                self.assertTrue(ok)
+                cfg = cm.get_ai_config()
+                self.assertEqual(cfg["base_url"], "https://api.lkeap.cloud.tencent.com/v1")
+                self.assertEqual(cfg["model"], "deepseek-v3")
+                self.assertEqual(cfg["api_key"], "tencent-custom-token-12345")
+                k, url, model, temp, to = _resolve_ai_params(None, None, None, None, None)
+                self.assertEqual(k, "tencent-custom-token-12345")
+                self.assertEqual(url, "https://api.lkeap.cloud.tencent.com/v1")
+                self.assertEqual(model, "deepseek-v3")
+                self.assertAlmostEqual(temp, 0.5)
+                self.assertAlmostEqual(to, 30.0)
+
+    def test_clipboard_shortcuts_on_ctk_entry(self):
+        import tkinter as tk
+        import customtkinter as ctk
+        from core.platform_utils import _do_copy, _do_paste, _do_select_all, install_clipboard_shortcuts
+
+        try:
+            root = ctk.CTk()
+        except tk.TclError:
+            self.skipTest("当前无图形显示环境")
+            return
+        try:
+            root.withdraw()
+            install_clipboard_shortcuts(root)
+            entry = ctk.CTkEntry(root)
+            entry.pack()
+            root.clipboard_clear()
+            root.clipboard_append("tc-test-key-999")
+            root.update()
+            _do_paste(entry)
+            self.assertEqual(entry.get(), "tc-test-key-999")
+            _do_select_all(entry)
+            root.clipboard_clear()
+            _do_copy(entry)
+            self.assertEqual(root.clipboard_get(), "tc-test-key-999")
+        finally:
+            root.destroy()
+
+    def test_settings_empty_course_validate_and_defaults(self):
+        import tempfile
+        import tkinter as tk
+        import customtkinter as ctk
+        from core.config_manager import ConfigManager
+        from gui.setting_panel import SettingsPanel
+
+        try:
+            root = ctk.CTk()
+        except tk.TclError:
+            self.skipTest("当前无图形显示环境")
+            return
+        try:
+            root.withdraw()
+            with tempfile.TemporaryDirectory() as tmpdir:
+                with mock.patch.dict(os.environ, {"XUEXITONG_DATA_DIR": tmpdir}):
+                    cm = ConfigManager()
+                    panel = SettingsPanel(
+                        root, cm,
+                        change_font=lambda: None,
+                        change_text_box=lambda *a: None,
+                        get_font=lambda: ("PingFang SC", 12),
+                        get_colors=lambda: ["#1E88E5", "#E3F2FD", "#81AED1"],
+                        get_theme=lambda: ["#1E88E5", "#FFFFFF"],
+                        root=root,
+                    )
+                    panel.load_data([])
+                    self.assertEqual(panel.browser_entry.get(), "自动选择（推荐）")
+                    self.assertEqual(panel.speed_entry.get(), "2")
+                    self.assertEqual(panel.question_entry.get(), "不刷题")
+                    panel.phone_number_entry.insert(0, "13800138000")
+                    panel.password_entry.insert(0, "pass123")
+                    self.assertTrue(panel._validate())
+        finally:
+            root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

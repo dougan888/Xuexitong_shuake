@@ -4,19 +4,24 @@
 # For more information, see the LICENSE file in the root directory of this project.
 
 """设置页面 — 配置、账号、功能、高级设置的全部 UI 和交互逻辑"""
+import subprocess
+import threading
 import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
 from core.browser_engine import AUTO_DRIVER_VALUES
+from core.config_manager import AI_MODE_LABEL, is_ai_mode
+from core.no_proxy import strip_proxy_env
 from core.paths import is_macos, is_windows, resource_path
-from core.platform_utils import available_font_families, ui_font
+from core.platform_utils import available_font_families, default_font_family, ui_font
 from gui.tooltip import ToolTip
 
 class SettingsPanel:
     def __init__(self, parent, config_manager, change_font,change_text_box,
-                 get_font, get_colors, get_theme, show_money=None, root=None,_timer=None):
+                 get_font, get_colors, get_theme, show_money=None, root=None,_timer=None,
+                 on_courses_updated=None, detect_cmd_builder=None):
         self.timer_end_time = '03:00:00'
         self.timer_start_time = '04:00:00'
         self.parent = parent
@@ -29,11 +34,13 @@ class SettingsPanel:
         self._show_money = show_money
         self.root = root
         self._timer=_timer
+        self._on_courses_updated = on_courses_updated
+        self._detect_cmd_builder = detect_cmd_builder
         self.is_topmost = True
         self.root.wm_attributes("-topmost", self.is_topmost)
         self.radio_var = tk.IntVar(value=1)
         self.dynamic_rows = []
-        self.next_row = 4
+        self.next_row = 5
         self.all_courses = []
         self.data = []
         self.pady = 7
@@ -154,6 +161,15 @@ class SettingsPanel:
             command=lambda: self.add_course(''), width=5, height=5)
         self.add_course_btn.grid(row=3, column=2, padx=1, pady=4, sticky=tk.W)
         ToolTip(self.add_course_btn, "添加课程")
+
+        self.detect_courses_btn = ctk.CTkButton(
+            msg, text="🔍 检测课程", width=140, height=28,
+            fg_color=c[0], hover_color=c[2], corner_radius=6, font=f,
+            command=self.detect_courses)
+        self.detect_courses_btn.grid(row=4, column=1, padx=6, pady=(2, 6), sticky="w")
+        ToolTip(self.detect_courses_btn, "自动获取当前账号的全部课程列表，无需手动输入")
+        self.detect_status_label = ctk.CTkLabel(msg, text="", font=ui_font(11), text_color="#64748B")
+        self.detect_status_label.grid(row=4, column=0, padx=6, pady=(2, 6), sticky="w")
         self.message_set_frame = msg
 
     def _build_function_section(self, bg, c, f):
@@ -185,7 +201,7 @@ class SettingsPanel:
 
         self.question_label = ctk.CTkLabel(det, text="章节测验:", font=f)
         self.question_entry = ctk.CTkComboBox(
-            det, values=["DeepSeek AI", '随机答题', "不刷题"],
+            det, values=[AI_MODE_LABEL, '随机答题', "不刷题"],
             dropdown_fg_color=bg, dropdown_hover_color=c[0], font=f,
             corner_radius=6, state='readonly', button_color=c[0],
             command=self.shua_ti_choice)
@@ -200,14 +216,14 @@ class SettingsPanel:
 
         self.vido_question_label = ctk.CTkLabel(det, text="视频题目:", font=f)
         self.vido_question_entry = ctk.CTkComboBox(
-            det, values=["DeepSeek AI", '随机答题'],
+            det, values=[AI_MODE_LABEL, '随机答题'],
             dropdown_fg_color=bg, dropdown_hover_color=c[0], font=f,
             corner_radius=6, state='readonly', button_color=c[0],
             command=lambda _: self.shua_ti_choice('视频题目'))
 
         self.discussion_label = ctk.CTkLabel(det, text="讨论:", font=f)
         self.discussion_entry = ctk.CTkComboBox(
-            det, values=["DeepSeek AI", '跳过讨论'],
+            det, values=[AI_MODE_LABEL, '跳过讨论'],
             dropdown_fg_color=bg, dropdown_hover_color=c[0], font=f,
             corner_radius=6, state='readonly', button_color=c[0],
             command=lambda _: self.shua_ti_choice('讨论'))
@@ -220,11 +236,17 @@ class SettingsPanel:
 
         self.API_label = ctk.CTkLabel(det, text="API Key:", font=f)
         self.API_entry = ctk.CTkEntry(det, show='*', corner_radius=6)
-        ToolTip(self.API_entry, "可前往deepseek官网购买获取")
+        ToolTip(self.API_entry, "支持腾讯云 DeepSeek / 混元、DeepSeek 官方及任意 OpenAI 兼容接口")
         show_img = ctk.CTkImage(light_image=Image.open(resource_path("task", "img", "show.png")), size=(16, 12))
         self.show_api_btn = ctk.CTkButton(det, text="", fg_color='transparent',
                                           image=show_img, command=self._show_api,
                                           font=f, width=5, height=10)
+
+        self.ai_config_btn = ctk.CTkButton(
+            det, text="🤖 AI 参数配置", font=ui_font(12, "bold"),
+            fg_color='transparent', text_color=c[0], hover_color=c[1], width=20,
+            command=self._open_ai_config_dialog)
+        ToolTip(self.ai_config_btn, "自定义 Base URL、Model、Temperature 等 AI 接口参数并测试连通性")
 
         self.more_settings_btn = ctk.CTkButton(
             det, text="更多设置", font=ui_font(13, "bold"),
@@ -358,7 +380,7 @@ class SettingsPanel:
     def add_course(self, cour_name):
         row = self.next_row
         self.next_row += 1
-        if row >= 6:
+        if row >= 7:
             messagebox.showwarning('警告', '最多只能添加3门课程')
             self.next_row -= 1
             return
@@ -376,7 +398,7 @@ class SettingsPanel:
         del_btn.grid(row=row, column=2, padx=2, pady=4, sticky=tk.W)
         tip = ToolTip(del_btn, "删除该课程")
         self.dynamic_rows.append((entry, del_btn, row, tip))
-        if row == 5 and len(self.dynamic_rows) >= 2:
+        if row == 6 and len(self.dynamic_rows) >= 2:
             prev_entry, prev_del_btn, prev_row, prev_tip = self.dynamic_rows[-2]
             prev_del_btn.configure(state='disabled')
             prev_tip.set_text("请先删除最后一个课程")
@@ -389,7 +411,7 @@ class SettingsPanel:
                 self.dynamic_rows.pop(i)
                 break
         self.next_row -= 1
-        if self.next_row == 5 and len(self.dynamic_rows) >= 1:
+        if self.next_row == 6 and len(self.dynamic_rows) >= 1:
             last_entry, last_del_btn, last_row, last_tip = self.dynamic_rows[-1]
             last_del_btn.configure(state='normal')
             last_tip.set_text("删除该课程")
@@ -408,9 +430,12 @@ class SettingsPanel:
         self.question_label.configure(text='章节测验:')
         self.question_label.grid(row=4, column=1, padx=5, pady=self.pady, sticky=tk.W)
         self.question_entry.grid(row=4, column=2, padx=5, pady=self.pady, sticky=tk.W)
-        if self.question_entry.get() == 'DeepSeek AI':
+        if is_ai_mode(self.question_entry.get()):
             self.after_finish_question.grid(row=5, column=1, padx=5, pady=self.pady, sticky=tk.W)
             self.after_finish_question_entry.grid(row=5, column=2, padx=5, pady=self.pady, sticky=tk.W)
+        else:
+            self.after_finish_question.grid_forget()
+            self.after_finish_question_entry.grid_forget()
         self.after_finish_question_entry.configure(values=[
             "仅自动保存", '强制自动提交', '搜到60%的题自动提交',
             '搜到70%的题自动提交', '搜到80%的题自动提交',
@@ -419,15 +444,19 @@ class SettingsPanel:
         self.vido_question_entry.grid(row=6, column=2, padx=5, pady=self.pady, sticky=tk.W)
         self.discussion_label.grid(row=7, column=1, padx=5, pady=self.pady, sticky=tk.W)
         self.discussion_entry.grid(row=7, column=2, padx=5, pady=self.pady, sticky=tk.W)
-        self.question_entry.configure(values=['DeepSeek AI', '随机答题', '不刷题'])
-        if any(e.get() == 'DeepSeek AI' for e in
+        self.question_entry.configure(values=[AI_MODE_LABEL, '随机答题', '不刷题'])
+        if any(is_ai_mode(e.get()) for e in
                [self.question_entry, self.vido_question_entry, self.discussion_entry]):
             self.API_label.grid(row=8, column=1, padx=5, pady=self.pady, sticky=tk.W)
             self.API_entry.grid(row=8, column=2, padx=5, pady=self.pady, sticky=tk.W)
             self.show_api_btn.grid(row=8, column=3, pady=self.pady, sticky=tk.W)
+        else:
+            for w in [self.API_label, self.API_entry, self.show_api_btn]:
+                w.grid_forget()
         self.speed_label.grid(row=9, column=1, padx=5, pady=self.pady, sticky=tk.W)
         self.speed_entry.grid(row=9, column=2, padx=5, pady=self.pady, sticky=tk.W)
         self.more_settings_btn.grid(row=10, column=1, padx=5, pady=self.pady, sticky=tk.W)
+        self.ai_config_btn.grid(row=10, column=2, padx=5, pady=self.pady, sticky=tk.W)
         self.homework_label.grid_forget()
         self.homework_entry.grid_forget()
 
@@ -435,8 +464,8 @@ class SettingsPanel:
         self.question_label.configure(text='作业答题')
         self.question_label.grid(row=4, column=1, padx=5, pady=self.pady, sticky=tk.W)
         self.question_entry.grid(row=4, column=2, padx=5, pady=self.pady, sticky=tk.W)
-        self.question_entry.set('DeepSeek AI')
-        self.question_entry.configure(values=['DeepSeek AI'])
+        self.question_entry.set(AI_MODE_LABEL)
+        self.question_entry.configure(values=[AI_MODE_LABEL])
         self.after_finish_question.grid(row=5, column=1, padx=5, pady=self.pady, sticky=tk.W)
         self.after_finish_question_entry.grid(row=5, column=2, padx=5, pady=self.pady, sticky=tk.W)
         self.after_finish_question_entry.set('仅自动保存')
@@ -446,6 +475,8 @@ class SettingsPanel:
         self.show_api_btn.grid(row=7, column=3, pady=self.pady, sticky=tk.W)
         self.homework_label.grid(row=9, column=1, padx=5, pady=self.pady, sticky=tk.W)
         self.homework_entry.grid(row=9, column=2, padx=5, pady=self.pady, sticky=tk.W)
+        self.more_settings_btn.grid(row=10, column=1, padx=5, pady=self.pady, sticky=tk.W)
+        self.ai_config_btn.grid(row=10, column=2, padx=5, pady=self.pady, sticky=tk.W)
         for w in [self.speed_label, self.speed_entry,
                   self.vido_question_label, self.vido_question_entry,
                   self.discussion_label, self.discussion_entry]:
@@ -454,24 +485,34 @@ class SettingsPanel:
     def shua_ti_choice(self, event=None):
         if self.question_entry.get() == '随机答题' and event not in ('视频题目', '讨论'):
             messagebox.showinfo('提示', '请谨慎选择，只有在章节测验不计入总成绩的情况下才能使用...')
-        if self.question_entry.get() != 'DeepSeek AI':
+        if not is_ai_mode(self.question_entry.get()):
             self.after_finish_question.grid_forget()
             self.after_finish_question_entry.grid_forget()
         else:
             self.after_finish_question.grid(row=5, column=1, padx=5, pady=self.pady, sticky=tk.W)
             self.after_finish_question_entry.grid(row=5, column=2, padx=5, pady=self.pady, sticky=tk.W)
-        need_api = any(e.get() == 'DeepSeek AI' for e in
+        need_api = any(is_ai_mode(e.get()) for e in
                        [self.question_entry, self.vido_question_entry, self.discussion_entry])
         if need_api:
-            if self.vido_question_entry.get() == 'DeepSeek AI' and event == '视频题目':
+            if is_ai_mode(self.vido_question_entry.get()) and event == '视频题目':
                 messagebox.showinfo('提示', '用于完成视频中弹出的题目...'
-                                            '只有在选错答案会回退视频的情况下才建议使用DeepSeek AI，一般情况请使用随机答题,没有任何影响')
+                                            '只有在选错答案会回退视频的情况下才建议使用 AI 智能答题，一般情况请使用随机答题,没有任何影响')
             self.API_label.grid(row=8, column=1, padx=5, pady=5, sticky=tk.W)
             self.API_entry.grid(row=8, column=2, padx=5, pady=5, sticky=tk.W)
             self.show_api_btn.grid(row=8, column=3, pady=5, sticky=tk.W)
         else:
             for w in [self.API_label, self.API_entry, self.show_api_btn]:
                 w.grid_forget()
+
+    def _open_ai_config_dialog(self):
+        from gui.ai_config_dialog import AIConfigDialog
+
+        def _sync_key(new_key):
+            self.API_entry.delete(0, tk.END)
+            self.API_entry.insert(0, new_key)
+
+        dialog = AIConfigDialog(self.root, self.config, self._font, self._colors, on_saved=_sync_key)
+        dialog.show()
 
     def _auto_fill_browser_driver(self, choice):
         self.browser_driver_entry.configure(state='normal')
@@ -513,8 +554,131 @@ class SettingsPanel:
         else:
             messagebox.showinfo('提示', '到达作业页面后请手动选择您要刷的作业...')
 
+    def _apply_course_list(self, phone: str, names: list[str], show_popup: bool = True):
+        self.data = list(names)
+        self.cour_entry.configure(values=tuple(self.data))
+        for entry, _, _, _ in self.dynamic_rows:
+            entry.configure(values=tuple(self.data))
+        if self.data and not self.cour_entry.get().strip():
+            self.cour_entry.set(self.data[0])
+        if callable(self._on_courses_updated):
+            try:
+                self._on_courses_updated(self.data)
+            except Exception:
+                pass
+        if show_popup:
+            messagebox.showinfo(
+                '检测完成',
+                f'共检测到 {len(self.data)} 门课程，已自动填入下拉列表！\n'
+                '请直接在「课程名称」下拉框选择你要刷的课并点击「保存设置」。',
+            )
+
+    def _persist_basic_account_for_detect(self, phone: str, password: str) -> dict:
+        account = dict(self.config.get_account() or {})
+        account['user_notice'] = 'False'
+        browser_choice = self.browser_entry.get() or '自动选择（推荐）'
+        account['browser'] = browser_choice
+        raw_driver = self.browser_driver_entry.get().strip()
+        if browser_choice in ('自动选择（推荐）', '不指定浏览器') or raw_driver in AUTO_DRIVER_VALUES:
+            account['driver_path'] = ''
+        else:
+            account['driver_path'] = raw_driver
+        account['phone_number'] = phone
+        account['password'] = password
+        self.config.save_account(account)
+        return account
+
+    def detect_courses(self):
+        phone = self.phone_number_entry.get().replace('\n', '').strip()
+        password = self.password_entry.get().replace('\n', '').strip()
+        if not phone or not password:
+            messagebox.showwarning('提示', '请先填写学习通手机号和密码，再点击「检测课程」')
+            return
+
+        self.detect_courses_btn.configure(state='disabled', text='检测中...')
+        self.detect_status_label.configure(text='正在拉取课程...', text_color='#0284C7')
+
+        def _ui_safe(fn):
+            try:
+                if self.root and self.root.winfo_exists():
+                    self.root.after(0, fn)
+            except Exception:
+                pass
+
+        def _browser_detect_worker():
+            self._persist_basic_account_for_detect(phone, password)
+            if callable(self._detect_cmd_builder):
+                cmd = self._detect_cmd_builder()
+            else:
+                import sys
+                cmd = [sys.executable, 'main.py', '--detect-courses']
+            env = strip_proxy_env(os.environ.copy()) if 'os' in globals() else None
+            if env is None:
+                import os as _os
+                env = strip_proxy_env(_os.environ.copy())
+            env['PYTHONUTF8'] = '1'
+            env['PYTHONUNBUFFERED'] = '1'
+            try:
+                proc = subprocess.run(cmd, env=env, timeout=180)
+                fetched = self.config.load_courses(phone)
+                def _done():
+                    self.detect_courses_btn.configure(state='normal', text='🔍 检测课程')
+                    if fetched:
+                        self.detect_status_label.configure(
+                            text=f'已检测 {len(fetched)} 门', text_color='#16A34A')
+                        self._apply_course_list(phone, fetched, show_popup=True)
+                    else:
+                        self.detect_status_label.configure(text='未获取到课程', text_color='#DC2626')
+                        messagebox.showwarning('提示', f'浏览器检测完成（退出码 {proc.returncode}），暂未获取到课程。')
+                _ui_safe(_done)
+            except Exception as exc:
+                def _err():
+                    self.detect_courses_btn.configure(state='normal', text='🔍 检测课程')
+                    self.detect_status_label.configure(text='检测失败', text_color='#DC2626')
+                    messagebox.showerror('检测失败', f'浏览器检测异常：{exc}')
+                _ui_safe(_err)
+
+        def _fast_worker():
+            try:
+                from task.xxt import courses as xxt_courses, login as xxt_login
+                client, msg = xxt_login.do_login(phone, password)
+                if client is not None:
+                    fetched_objs = xxt_courses.get_courses(client)
+                    names = [c.course_name for c in (fetched_objs or []) if getattr(c, 'course_name', '').strip()]
+                    if names:
+                        self.config.save_courses(phone, names)
+                        merged = self.config.load_courses(phone) or names
+                        def _ok():
+                            self.detect_courses_btn.configure(state='normal', text='🔍 检测课程')
+                            self.detect_status_label.configure(
+                                text=f'已检测 {len(merged)} 门', text_color='#16A34A')
+                            self._apply_course_list(phone, merged, show_popup=True)
+                        _ui_safe(_ok)
+                        return
+                    fail_reason = '登录成功但未找到在修课程'
+                else:
+                    fail_reason = msg or '接口登录未通过'
+            except Exception as exc:
+                fail_reason = str(exc)
+
+            def _ask_browser():
+                self.detect_courses_btn.configure(state='normal', text='🔍 检测课程')
+                self.detect_status_label.configure(text='需浏览器检测', text_color='#D97706')
+                if messagebox.askyesno(
+                    '切换浏览器检测',
+                    f'免浏览器极速获取未成功（{fail_reason}）。\n\n'
+                    '是否打开浏览器自动登录（或扫码）后检测您的课程列表？',
+                ):
+                    self.detect_courses_btn.configure(state='disabled', text='浏览器检测中...')
+                    self.detect_status_label.configure(text='请在浏览器完成登录', text_color='#0284C7')
+                    threading.Thread(target=_browser_detect_worker, daemon=True).start()
+
+            _ui_safe(_ask_browser)
+
+        threading.Thread(target=_fast_worker, daemon=True).start()
+
     def save(self):
-        account = self.config.get_account()
+        account = dict(self.config.get_account() or {})
         if not self._validate():
             return
         account['user_notice'] = 'False'
@@ -525,17 +689,18 @@ class SettingsPanel:
             account['driver_path'] = ''
         else:
             account['driver_path'] = raw_driver
-        account['phone_number'] = self.phone_number_entry.get().replace('\n', '')
+        account['phone_number'] = self.phone_number_entry.get().replace('\n', '').strip()
         account['password'] = self.password_entry.get().replace('\n', '')
-        courses = [self.cour_entry.get().replace('\n', '')]
-        courses += [e.get() for e, _, _, _ in self.dynamic_rows if e.get().replace('\n', '')]
-        self.all_courses = courses
-        account['cour'] = courses
+        first_course = self.cour_entry.get().replace('\n', '').strip()
+        courses = [first_course] if first_course else []
+        courses += [e.get().strip() for e, _, _, _ in self.dynamic_rows if e.get().replace('\n', '').strip()]
+        self.all_courses = courses if courses else ['']
+        account['cour'] = self.all_courses
         account['choice'] = self.question_entry.get()
         account['after_finish_question'] = self.after_finish_question_entry.get()
         account['video_title_choice'] = self.vido_question_entry.get()
         account['discussion_choice'] = self.discussion_entry.get()
-        account['API'] = self.API_entry.get()
+        account['API'] = self.API_entry.get().strip()
         account['speed'] = self.speed_entry.get()
         account['homework'] = self.homework_entry.get()
         account['task_type'] = '章节' if self.radio_var.get() == 1 else '作业'
@@ -547,13 +712,20 @@ class SettingsPanel:
         account['lock_screen'] = self.lock_screen_check.get()
         account['radio_var'] = self.radio_var.get()
         account['email_notify'] = int(self.email_check.get())
-        account['review']=int(self.review_mode_check.get())
+        account['review'] = int(self.review_mode_check.get())
 
         if self.config.save_account(account):
-            self.config.save_courses(account['phone_number'], courses)
-            messagebox.showinfo('', '保存成功')
+            if courses:
+                self.config.save_courses(account['phone_number'], courses)
+            if not courses:
+                messagebox.showinfo(
+                    '账号已保存',
+                    '账号密码已保存！\n请点击「🔍 检测课程」自动获取课程列表，然后从下拉框选择课程。',
+                )
+            else:
+                messagebox.showinfo('', '保存成功')
             self.change_font()
-            self.change_text_box(self.all_courses,self.multi_device_check.get())
+            self.change_text_box(self.all_courses, self.multi_device_check.get())
             self.root.update()
         else:
             messagebox.showerror('警告', '保存失败，请检查配置目录写入权限')
@@ -561,16 +733,15 @@ class SettingsPanel:
     def _validate(self):
         checks = [
             (self.browser_entry.get(), '请选择浏览器'),
-            (self.phone_number_entry.get(), '请填写手机号'),
+            (self.phone_number_entry.get().strip(), '请填写手机号'),
             (self.password_entry.get(), '请填写密码'),
-            (self.cour_entry.get(), '请填写课程名称'),
             (self.question_entry.get(), '请完成章节测验刷题设置'),
         ]
         for val, msg in checks:
             if not val:
                 messagebox.showerror('警告', msg)
                 return False
-        if self.after_finish_question_entry.get() == '' and self.question_entry.get() == 'DeepSeek AI':
+        if self.after_finish_question_entry.get() == '' and is_ai_mode(self.question_entry.get()):
             messagebox.showerror('警告', '请完成答完题后的设置')
             return False
         if self.radio_var.get() == 1:
@@ -586,11 +757,12 @@ class SettingsPanel:
         if self.radio_var.get() == 2 and not self.homework_entry.get():
             messagebox.showerror('警告', '请填写作业选择形式')
             return False
-        api = self.API_entry.get()
-        if any(e.get() == 'DeepSeek AI' for e in
+        api = self.API_entry.get().strip()
+        has_course = bool(self.cour_entry.get().strip())
+        if any(is_ai_mode(e.get()) for e in
                [self.question_entry, self.vido_question_entry, self.discussion_entry]):
-            if not api:
-                messagebox.showerror('警告', '请填写DeepSeek API')
+            if not api and has_course:
+                messagebox.showerror('警告', '请填写 API Key（或点击「AI 参数配置」设置，或暂选“不刷题/随机答题”）')
                 return False
         return True
 
@@ -610,32 +782,55 @@ class SettingsPanel:
             self.browser_driver_entry.insert(0, '自动管理（无需填写）')
         else:
             self.browser_driver_entry.insert(0, driver_val)
-        self.speed_entry.set(account.get('speed', ''))
+
+        api_val = account.get('API', '') or ''
+        self.API_entry.insert(0, api_val)
+        self.speed_entry.set(account.get('speed') or '2')
         self.phone_number_entry.insert(0, account.get('phone_number', ''))
         self.password_entry.insert(0, account.get('password', ''))
         self.cour_entry.set(account.get('cour', [''])[0])
-        self.question_entry.set(account.get('choice', ''))
-        self.after_finish_question_entry.set(account.get('after_finish_question', ''))
+
+        choice_val = account.get('choice', '')
+        if choice_val == 'DeepSeek AI':
+            choice_val = AI_MODE_LABEL
+        elif not choice_val:
+            choice_val = AI_MODE_LABEL if api_val else '不刷题'
+        self.question_entry.set(choice_val)
+
+        self.after_finish_question_entry.set(account.get('after_finish_question') or '仅自动保存')
         self.timer_start_time = account.get('timer_start', '04:00:00')
         self.timer_end_time = account.get('timer_end', '03:00:00')
-        if account.get('video_title_choice', ''):
-            self.vido_question_entry.set(account['video_title_choice'])
-        self.discussion_entry.set(account.get('discussion_choice', ''))
-        self.homework_entry.set(account.get('homework', ''))
+
+        vido_choice = account.get('video_title_choice', '')
+        if vido_choice == 'DeepSeek AI':
+            vido_choice = AI_MODE_LABEL
+        elif not vido_choice:
+            vido_choice = '随机答题'
+        self.vido_question_entry.set(vido_choice)
+
+        disc_choice = account.get('discussion_choice', '')
+        if disc_choice == 'DeepSeek AI':
+            disc_choice = AI_MODE_LABEL
+        elif not disc_choice:
+            disc_choice = '跳过讨论'
+        self.discussion_entry.set(disc_choice)
+
+        self.homework_entry.set(account.get('homework') or '手动选择')
         self.radio_var.set(account.get('radio_var', 1))
         for attr, key in [('pass_face_check', 'pass_face'), ('multi_device_check', 'multi_device'),
                           ('pass_vido_check', 'pass_vido'), ('lock_screen_check', 'lock_screen'),
-                          ('timer_check', 'timer_active'), ('email_check', 'email_notify'),('review_mode_check', 'review')]:
+                          ('timer_check', 'timer_active'), ('email_check', 'email_notify'), ('review_mode_check', 'review')]:
             getattr(self, attr).select() if account.get(key, 0) else getattr(self, attr).deselect()
         try:
-            self.API_entry.insert(0, account.get('API', ''))
-            self.font_entry.set(account.get('font_type', ''))
-            self.size_entry.set(account.get('font_size', ''))
+            self.font_entry.set(account.get('font_type') or default_font_family())
+            self.size_entry.set(account.get('font_size') or '12')
             self.change_font()
-        except:
+        except Exception:
             pass
+        self.function_choice()
         for name in account.get('cour', [])[1:]:
-            self.add_course(name)
+            if name:
+                self.add_course(name)
 
     @property
     def comboboxes(self):

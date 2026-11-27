@@ -10,6 +10,7 @@ import ast
 
 from core.browser_engine import apply_playback_speed
 from core.config_manager import ConfigManager
+from core.config_manager import is_ai_mode
 from task.tool.DeepSeekAsk import DeepSeekAsk
 from task.tool import color
 from selenium.webdriver.common.by import By
@@ -116,7 +117,7 @@ def check_video_question(driver,API,video_title_choice):
         options = options.find_elements(By.TAG_NAME, 'li')
         options_txt=[option.text for option in options]
         submit = element.find_element(By.ID, 'videoquiz-submit')
-        if video_title_choice=='DeepSeek AI':
+        if is_ai_mode(video_title_choice):
             answer = get_answer(API,question_title+'\n'+str(options_txt),question_type)
             if type(answer) is str:
                 try:

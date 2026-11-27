@@ -4,13 +4,70 @@
 # For more information, see the LICENSE file in the root directory of this project.
 
 import re
+import time
 
 from openai import OpenAI
+from core.config_manager import ConfigManager
 from core.no_proxy import create_direct_httpx_client
 from task.tool import color
 
 
-def DeepSeekAsk(API_KEY, title ,_type):
+def _strip_think_tags(text: str) -> str:
+    """移除推理模型（如 deepseek-r1）输出中的 <think>...</think> 思考链。"""
+    if not text:
+        return ''
+    return re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+
+
+def _resolve_ai_params(api_key, base_url, model, temperature, timeout):
+    cfg = ConfigManager().get_ai_config()
+    resolved_key = (api_key or cfg.get('api_key') or '').strip()
+    resolved_url = (base_url or cfg.get('base_url') or 'https://api.deepseek.com').strip()
+    resolved_model = (model or cfg.get('model') or 'deepseek-chat').strip()
+    try:
+        resolved_temp = float(temperature if temperature is not None else cfg.get('temperature', 0.7))
+    except (TypeError, ValueError):
+        resolved_temp = 0.7
+    try:
+        resolved_timeout = float(timeout if timeout is not None else cfg.get('timeout', 45.0))
+    except (TypeError, ValueError):
+        resolved_timeout = 45.0
+    return resolved_key, resolved_url, resolved_model, resolved_temp, resolved_timeout
+
+
+def test_ai_connection(api_key: str, base_url: str, model: str, timeout: float = 15.0) -> tuple[bool, str]:
+    """测试自定义 OpenAI 兼容接口连通性。"""
+    api_key = (api_key or '').strip()
+    base_url = (base_url or '').strip()
+    model = (model or '').strip()
+    if not api_key:
+        return False, '请先填写 API Key'
+    if not base_url:
+        return False, '请先填写 Base URL'
+    if not model:
+        return False, '请先填写 Model 名称'
+    start = time.time()
+    try:
+        client = OpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            http_client=create_direct_httpx_client(float(timeout or 15.0)),
+        )
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": "请只回复OK"}],
+            temperature=0.1,
+            max_tokens=16,
+            stream=False,
+        )
+        reply = _strip_think_tags(response.choices[0].message.content or '')
+        elapsed_ms = int((time.time() - start) * 1000)
+        return True, f'连接成功（{elapsed_ms}ms）| 回复：{reply[:40]}'
+    except Exception as exc:
+        return False, f'连接失败：{exc}'
+
+
+def DeepSeekAsk(API_KEY, title, _type, base_url=None, model=None, temperature=None, timeout=None):
 
     if _type in ['单选题','判断题']:
         prompt=('不要其他话语，我仅需要这些题目的选择答案，返回的答案必须是列表格式，列表中的每个元素都是字符串,'
@@ -52,22 +109,25 @@ def DeepSeekAsk(API_KEY, title ,_type):
                                                     \n'''
     prompt += title
 
-    if 'sk-' in API_KEY:
+    api_key, resolved_url, resolved_model, resolved_temp, resolved_timeout = _resolve_ai_params(
+        API_KEY, base_url, model, temperature, timeout
+    )
+    if api_key:
         message = {"role": "user", "content": prompt}
         client = OpenAI(
-            api_key=API_KEY,
-            base_url="https://api.deepseek.com",
-            http_client=create_direct_httpx_client(30.0),
+            api_key=api_key,
+            base_url=resolved_url,
+            http_client=create_direct_httpx_client(resolved_timeout),
         )
         response = client.chat.completions.create(
-            model='deepseek-flash',
+            model=resolved_model,
             messages=[message],
-            temperature=1.3,
+            temperature=resolved_temp,
             stream=False
         )
-        answer = response.choices[0].message.content
+        answer = _strip_think_tags(response.choices[0].message.content or '')
     else:
-        print(color.red('请输入正确的deepseek API_KEY'), flush=True)
+        print(color.red('请输入正确的 API Key'), flush=True)
         return '[]'
     match = re.search(r'\[(.*?)\]', answer)
     if match:

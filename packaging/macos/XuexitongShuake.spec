@@ -26,6 +26,7 @@ hiddenimports = [
     "core.no_proxy",
     "core.paths",
     "core.platform_utils",
+    "gui.ai_config_dialog",
     "gui.email_dialog",
     "gui.setting_panel",
     "gui.sign_window",

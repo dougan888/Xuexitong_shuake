@@ -613,7 +613,7 @@ class AutoAnswer:
 
         # 2. 如果缓存没有，从API获取
         if not cache_result.answer :
-            if 'sk-' in question.API:
+            if (question.API or '').strip():
                 print("🌐 开始从网络API获取答案...",flush=True)
                 time.sleep(1)
                 api_results = await self.api.get_answers_free(question)
