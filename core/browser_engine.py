@@ -6,9 +6,14 @@
 from __future__ import annotations
 
 import os
+import platform
+import plistlib
+import re
+import subprocess
 from typing import Optional
 
 from selenium import webdriver
+from selenium.common.exceptions import SessionNotCreatedException
 
 from core.paths import is_macos, is_windows
 from core.platform_utils import ensure_executable
@@ -176,15 +181,142 @@ def is_auto_driver_path(driver_path: Optional[str]) -> bool:
     return False
 
 
+def _browser_binary_candidates(target_browser: str) -> list[str]:
+    if is_macos():
+        if target_browser == "chrome":
+            return ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+        return ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    if is_windows():
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if target_browser == "chrome":
+            return [
+                os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(local_app, "Google", "Chrome", "Application", "chrome.exe"),
+            ]
+        return [
+            os.path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+            os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+        ]
+    return ["/usr/bin/google-chrome"] if target_browser == "chrome" else ["/usr/bin/microsoft-edge"]
+
+
+def get_installed_browser_major_version(browser: str) -> Optional[int]:
+    """快速读取本机已安装浏览器的主版本号（macOS 优先读取 Info.plist，耗时 ~1ms）。"""
+    target = "edge" if (browser or "").strip().lower() == "edge" else "chrome"
+    if is_macos():
+        app_plist = (
+            "/Applications/Google Chrome.app/Contents/Info.plist"
+            if target == "chrome"
+            else "/Applications/Microsoft Edge.app/Contents/Info.plist"
+        )
+        if os.path.isfile(app_plist):
+            try:
+                with open(app_plist, "rb") as f:
+                    ver = str(plistlib.load(f).get("CFBundleShortVersionString", "")).strip()
+                m = re.match(r"^(\d+)\.", ver)
+                if m:
+                    return int(m.group(1))
+            except Exception:
+                pass
+
+    for bin_path in _browser_binary_candidates(target):
+        if bin_path and os.path.isfile(bin_path):
+            try:
+                proc = subprocess.run(
+                    [bin_path, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                m = re.search(r"(\d+)\.\d+\.\d+", (proc.stdout or "") + " " + (proc.stderr or ""))
+                if m:
+                    return int(m.group(1))
+            except Exception:
+                pass
+    return None
+
+
+def _selenium_cache_platform_dir() -> str:
+    machine = (platform.machine() or "").lower()
+    if is_macos():
+        return "mac-arm64" if machine in ("arm64", "aarch64") else "mac-x64"
+    if is_windows():
+        return "win64" if machine in ("amd64", "x86_64", "arm64") else "win32"
+    return "linux64"
+
+
+def _parse_version_tuple(name: str) -> Optional[tuple[int, ...]]:
+    parts = name.split(".")
+    if not parts or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def find_cached_driver(target_browser: str, major_version: Optional[int] = None, cache_root: Optional[str] = None) -> Optional[str]:
+    """查找 Selenium 本地缓存中与本机浏览器主版本完全匹配的驱动，跳过联网查询以加速启动。"""
+    target = "edge" if (target_browser or "").strip().lower() == "edge" else "chrome"
+    if major_version is None:
+        major_version = get_installed_browser_major_version(target)
+    if major_version is None:
+        return None
+
+    driver_dir_name = "chromedriver" if target == "chrome" else "msedgedriver"
+    exe_name = f"{driver_dir_name}.exe" if is_windows() else driver_dir_name
+    root = cache_root or os.path.expanduser("~/.cache/selenium")
+    plat_dir = os.path.join(root, driver_dir_name, _selenium_cache_platform_dir())
+    if not os.path.isdir(plat_dir):
+        return None
+
+    candidates: list[tuple[tuple[int, ...], str]] = []
+    try:
+        entries = os.listdir(plat_dir)
+    except OSError:
+        return None
+
+    for entry in entries:
+        ver_tuple = _parse_version_tuple(entry)
+        if not ver_tuple or ver_tuple[0] != major_version:
+            continue
+        exe_path = os.path.join(plat_dir, entry, exe_name)
+        if os.path.isfile(exe_path):
+            candidates.append((ver_tuple, exe_path))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    best_path = candidates[0][1]
+    ensure_executable(best_path)
+    return best_path
+
+
 def _configure_options(options, mute_audio: bool):
     options.add_argument("--disable-blink-features=AutomationControlled")
     options.add_argument("--no-proxy-server")
     options.add_argument("--proxy-bypass-list=*")
+    options.add_argument("--no-first-run")
+    options.add_argument("--no-default-browser-check")
+    options.add_argument("--disable-background-networking")
+    options.add_argument("--disable-component-update")
     options.add_experimental_option("excludeSwitches", ["enable-automation"])
     options.add_experimental_option("useAutomationExtension", False)
     if mute_audio:
         options.add_argument("--mute-audio")
     return options
+
+
+def _start_browser_instance(target_browser: str, options, driver_path: Optional[str]):
+    if target_browser == "chrome":
+        from selenium.webdriver.chrome.service import Service
+
+        service = Service(executable_path=driver_path) if driver_path else Service()
+        return webdriver.Chrome(service=service, options=options)
+    from selenium.webdriver.edge.service import Service
+
+    service = Service(executable_path=driver_path) if driver_path else Service()
+    return webdriver.Edge(service=service, options=options)
 
 
 def create_driver(
@@ -193,7 +325,7 @@ def create_driver(
     speed: str = "1",
     mute_audio: bool = True,
 ):
-    """创建并初始化低风控 WebDriver，完成 CDP 脚本注入与初始倍速设置。"""
+    """创建并初始化低风控 WebDriver，优先复用匹配版本的本地缓存驱动并完成 CDP 脚本注入。"""
     target_browser = resolve_browser_choice(browser)
     auto_driver = is_auto_driver_path(driver_path)
 
@@ -206,18 +338,22 @@ def create_driver(
 
     if target_browser == "chrome":
         from selenium.webdriver.chrome.options import Options
-        from selenium.webdriver.chrome.service import Service
-
-        options = _configure_options(Options(), mute_audio=mute_audio)
-        service = Service() if auto_driver else Service(executable_path=driver_path)
-        driver = webdriver.Chrome(service=service, options=options)
     else:
         from selenium.webdriver.edge.options import Options
-        from selenium.webdriver.edge.service import Service
 
-        options = _configure_options(Options(), mute_audio=mute_audio)
-        service = Service() if auto_driver else Service(executable_path=driver_path)
-        driver = webdriver.Edge(service=service, options=options)
+    options = _configure_options(Options(), mute_audio=mute_audio)
+
+    if auto_driver:
+        cached = find_cached_driver(target_browser)
+        if cached:
+            try:
+                driver = _start_browser_instance(target_browser, options, cached)
+            except SessionNotCreatedException:
+                driver = _start_browser_instance(target_browser, _configure_options(Options(), mute_audio=mute_audio), None)
+        else:
+            driver = _start_browser_instance(target_browser, options, None)
+    else:
+        driver = _start_browser_instance(target_browser, options, driver_path)
 
     driver.implicitly_wait(2)
 

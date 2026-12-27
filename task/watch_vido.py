@@ -22,17 +22,156 @@ from task.tool.face import delete_face_popup
 drag_progress_condition = True
 
 
-def click_video_progress_end(driver,pass_vido):
-    global drag_progress_condition
-    if pass_vido and drag_progress_condition:
-        print(color.green('尝试拖动视频进度条'), flush=True)
-        driver.execute_script("""
-                    var video = document.querySelector('video');
-                    if (video) {
-                        video.currentTime = video.duration;
+def detect_video_drag_restriction(driver) -> tuple[bool, str]:
+    """静态检测当前视频 iframe 是否开启了禁止拖拽 / 禁止快进限制。"""
+    js = r"""
+    function isTruthyFlag(val) {
+        return val === true || val === 'true' || val === 1 || val === '1';
+    }
+    try {
+        var fe = window.frameElement;
+        if (fe) {
+            var rawData = fe.getAttribute('data');
+            if (rawData) {
+                try {
+                    var parsed = JSON.parse(rawData);
+                    if (isTruthyFlag(parsed.fastforward) || isTruthyFlag(parsed.isdrag)) {
+                        return [true, 'iframe data 标记禁止快进'];
                     }
+                } catch (e) {}
+            }
+            var objId = fe.getAttribute('objectid') || fe.getAttribute('data-objectid') || '';
+            try {
+                var pArg = window.parent && window.parent.mArg;
+                if (pArg) {
+                    if (pArg.defaults && isTruthyFlag(pArg.defaults.fastforward)) {
+                        return [true, '课程默认设置禁止快进'];
+                    }
+                    if (Array.isArray(pArg.attachments)) {
+                        for (var i = 0; i < pArg.attachments.length; i++) {
+                            var att = pArg.attachments[i] || {};
+                            var prop = att.property || {};
+                            var matchId = objId && (att.objectId === objId || prop.objectid === objId);
+                            if (matchId && isTruthyFlag(prop.fastforward)) {
+                                return [true, '该视频属性标记禁止快进'];
+                            }
+                        }
+                    }
+                }
+            } catch (e) {}
+        }
+    } catch (e) {}
+    try {
+        var prog = document.querySelector('.vjs-progress-control');
+        if (prog) {
+            var style = window.getComputedStyle(prog);
+            var cls = (prog.className || '').toString();
+            if (style.pointerEvents === 'none' || style.display === 'none' || style.visibility === 'hidden' ||
+                cls.indexOf('disable') !== -1 || cls.indexOf('no-drag') !== -1) {
+                return [true, '播放器进度条已被禁用'];
+            }
+        }
+    } catch (e) {}
+    return [false, ''];
+    """
+    try:
+        res = driver.execute_script(js)
+        if isinstance(res, (list, tuple)) and len(res) >= 2:
+            return bool(res[0]), str(res[1] or '')
+    except Exception:
+        pass
+    return False, ''
+
+
+def click_video_progress_end(driver, pass_vido) -> str:
+    """安全执行秒过视频：先静态预判防拖拽，再小步探测是否被回弹，最后拖至结尾前 3 秒。
+
+    返回值: 'skipped' | 'restricted' | 'dragged'
+    """
+    global drag_progress_condition
+    if not pass_vido or not drag_progress_condition:
+        return 'skipped'
+
+    drag_progress_condition = False
+    restricted, reason = detect_video_drag_restriction(driver)
+    if restricted:
+        print(color.yellow(f'⚠️ 检测到该视频开启了防拖拽/观看时长限制（{reason}），已跳过秒过，改为正常播放'), flush=True)
+        return 'restricted'
+
+    # 等待视频元数据加载就绪
+    meta = None
+    for _ in range(6):
+        try:
+            meta = driver.execute_script("""
+                var v = document.querySelector('video');
+                if (!v || !isFinite(v.duration) || v.duration <= 0) return null;
+                return [Number(v.currentTime || 0), Number(v.duration)];
+            """)
+            if meta:
+                break
+        except Exception:
+            pass
+        time.sleep(0.5)
+
+    if not meta:
+        print(color.yellow('⚠️ 视频元数据尚未就绪，跳过秒过，改为正常播放'), flush=True)
+        return 'skipped'
+
+    cur_t, duration = float(meta[0]), float(meta[1])
+    if duration <= 5:
+        return 'skipped'
+
+    # 第二道防线：小步快进探测是否被平台回弹或拦截
+    if duration > 30:
+        probe_t = min(duration - 5.0, cur_t + 20.0)
+        try:
+            driver.execute_script("""
+                var v = document.querySelector('video');
+                if (v) { v.currentTime = arguments[0]; }
+            """, probe_t)
+        except Exception:
+            print(color.yellow('⚠️ 无法操作视频进度条，已放弃秒过，改为正常播放'), flush=True)
+            return 'restricted'
+
+        time.sleep(1.2)
+        try:
+            after_probe = driver.execute_script("""
+                var v = document.querySelector('video');
+                var toast = document.body ? (document.body.innerText || '') : '';
+                var hasWarn = toast.indexOf('不能拖动') !== -1 || toast.indexOf('禁止拖动') !== -1 || toast.indexOf('不允许拖动') !== -1 || toast.indexOf('不可快进') !== -1;
+                if (!v) return [0, true, hasWarn];
+                return [Number(v.currentTime || 0), Boolean(v.paused), hasWarn];
+            """)
+        except Exception:
+            after_probe = None
+
+        if not after_probe:
+            return 'restricted'
+        after_t, _paused, has_warn = float(after_probe[0]), bool(after_probe[1]), bool(after_probe[2])
+        if has_warn or after_t < probe_t - 5.0:
+            print(color.yellow('⚠️ 探测到该视频禁止拖动进度条，已自动放弃秒过，恢复正常播放'), flush=True)
+            try:
+                driver.execute_script("""
+                    var v = document.querySelector('video');
+                    if (v) { v.play().catch(function(){}); }
                 """)
-        drag_progress_condition=False
+            except Exception:
+                pass
+            return 'restricted'
+
+    target_t = max(0.0, duration - 3.0)
+    print(color.green('该视频支持拖动进度条，正在秒过至结尾前 3 秒'), flush=True)
+    try:
+        driver.execute_script("""
+            var v = document.querySelector('video');
+            if (v) {
+                v.currentTime = arguments[0];
+                v.play().catch(function(){});
+            }
+        """, target_t)
+    except Exception:
+        return 'restricted'
+    return 'dragged'
 def generate_combinations_list(input_list):
     """
     返回列表形式的组合，完整组合放在第一位
@@ -173,43 +312,51 @@ def check_vido_play(driver, last_time, current_time,speed,pass_face,vido_iframe,
     if last_time == current_time and current_time != '':
         pause_duration = time.time() - play_state['pause_start_time']
         play_state['pause_count'] += 1
-        if pause_duration >= 2 and play_state['pause_count'] != 3:
-            try:
-                print(color.red(f'当前视频播放被暂停,点击继续播放'), flush=True)
-                driver.find_element(By.CSS_SELECTOR,
-                                    '[class="vjs-play-control vjs-control vjs-button vjs-paused"]').click()
-            except :
-                print(color.red(f'点击失败'), flush=True)
-                driver.switch_to.default_content()
-                delete_face_popup(driver,pass_face)
-                driver.switch_to.frame('iframe')
-                driver.switch_to.frame(vido_iframe)
-            play_state['pause_start_time'] = time.time()  # 记录第一次检测到暂停的时间
+        if play_state['pause_count'] >= 10 and int(speed) == 1:
+            raise Exception('视频播放异常：连续 10 秒无法恢复播放')
         elif play_state['pause_count'] == 3 and int(speed) >= 2:
-            # 当暂停时间间隔小于2秒时，执行降速
             try:
-                if int(speed)>2:
-                    print(color.red(f'当前视频已被设置不能调节高倍数，现在将倍数调至2倍'), flush=True)
-                    new_speed=2
+                if int(speed) > 2:
+                    print(color.red('当前视频已被设置不能调节高倍数，现在将倍数调至2倍'), flush=True)
+                    new_speed = 2
                     account_info['speed'] = '2'
                 else:
-                    new_speed=1
-                    print(color.red(f'当前视频已被设置不能调节高倍数，现在将倍数调至1倍'), flush=True)
+                    new_speed = 1
+                    print(color.red('当前视频已被设置不能调节高倍数，现在将倍数调至1倍'), flush=True)
                     account_info['speed'] = '1'
                 apply_playback_speed(driver, new_speed)
                 print(color.green('调节成功'), flush=True)
                 try:
                     driver.find_element(By.CSS_SELECTOR,
                                         '[class="vjs-play-control vjs-control vjs-button vjs-paused"]').click()
-                except:
-                    print(color.yellow(f'点击播放失败'), flush=True)
-            except:
+                except Exception:
+                    driver.execute_script("""
+                        var v = document.querySelector('video');
+                        if (v) { v.play().catch(function(){}); }
+                    """)
+            except Exception:
                 pass
             cfg.save_account(account_info)
-        elif play_state['pause_count'] == 3 and int(speed) == 1:
-            raise Exception('视频播放异常')
+        elif pause_duration >= 2 and play_state['pause_count'] != 3:
+            try:
+                print(color.red('当前视频播放被暂停,点击继续播放'), flush=True)
+                driver.find_element(By.CSS_SELECTOR,
+                                    '[class="vjs-play-control vjs-control vjs-button vjs-paused"]').click()
+            except Exception:
+                try:
+                    driver.execute_script("""
+                        var v = document.querySelector('video');
+                        if (v) { v.play().catch(function(){}); }
+                    """)
+                except Exception:
+                    print(color.red('点击失败'), flush=True)
+                    driver.switch_to.default_content()
+                    delete_face_popup(driver, pass_face)
+                    driver.switch_to.frame('iframe')
+                    driver.switch_to.frame(vido_iframe)
+            play_state['pause_start_time'] = time.time()
     else:
-        play_state['pause_start_time'] = 0.0  # 视频正常播放，重置暂停时间记录
+        play_state['pause_start_time'] = 0.0
         play_state['pause_count'] = 0
 
 def handle_video_error_alert(driver):
@@ -229,7 +376,7 @@ def handle_video_error_alert(driver):
     except NoAlertPresentException:
         return
 
-def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_title_choice,speed,pass_face,review):
+def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_title_choice,speed,pass_face,review,dragged_once=False):
     last_time = 0
     h = 0
     play_state = {'pause_count': 0, 'pause_start_time': 0.0}
@@ -273,14 +420,26 @@ def check_vido_finish(driver,i,time_start,vido_iframe,lock_screen,API,video_titl
             if current_time == total_time and not review:
                 if h == 0:
                     h += 1
-                    try:
+                    if dragged_once:
+                        print(color.yellow('⚠️ 该视频存在观看时长限制（如要求观看≥90%），秒过无效，自动从头正常播放'), flush=True)
+                    else:
                         print(color.yellow('视频已播放完毕，但任务点仍未完成，开始重播'), flush=True)
-                        driver.find_element(By.CSS_SELECTOR,
-                                            '[class="vjs-play-control vjs-control vjs-button vjs-paused vjs-ended"]').click()
-                    except:
-                        print(color.red(f'点击失败'), flush=True)
+                    try:
+                        driver.execute_script("""
+                            var v = document.querySelector('video');
+                            if (v) { v.currentTime = 0; v.play().catch(function(){}); }
+                        """)
+                        last_time = ''
+                        play_state['pause_count'] = 0
+                        play_state['pause_start_time'] = 0.0
+                    except Exception:
+                        try:
+                            driver.find_element(By.CSS_SELECTOR,
+                                                '[class="vjs-play-control vjs-control vjs-button vjs-paused vjs-ended"]').click()
+                        except Exception:
+                            print(color.red('点击重播失败'), flush=True)
                 else:
-                    print(color.green(f'已完成第{i + 1}个视频'), flush=True)
+                    print(color.green(f'已完成第{i + 1}个视频（已重播1次，避免无限循环）'), flush=True)
                     time_end = time.time()
                     print(color.green('总共耗费了%.2f秒.' % (time_end - time_start)), flush=True)
                     break
@@ -321,11 +480,14 @@ def _play_video_iframe(driver, idx, vido_iframe, course_name, lock_screen, API, 
         print(color.red('获取视频总时长失败'), flush=True)
     else:
         print(color.green(f'该视频总时长为：{total_time}'), flush=True)
-    click_video_progress_end(driver, pass_vido)
+    drag_status = click_video_progress_end(driver, pass_vido)
     print(color.yellow('请不要将窗口最小化，这有可能导致脚本异常\n视频播放完毕会自动跳转\n正在观看视频中……'), flush=True)
     driver.switch_to.default_content()
     driver.switch_to.frame('iframe')
-    check_vido_finish(driver, idx, time_start, vido_iframe, lock_screen, API, video_title_choice, speed, pass_face, review)
+    check_vido_finish(
+        driver, idx, time_start, vido_iframe, lock_screen, API, video_title_choice,
+        speed, pass_face, review, dragged_once=(drag_status == 'dragged'),
+    )
     save_record(driver, course_name, time, vido_iframe, '视频')
 
 

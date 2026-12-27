@@ -217,6 +217,98 @@ class TestMacOSCompatibility(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_find_cached_driver_matches_major_version(self):
+        import tempfile
+        from core.browser_engine import _selenium_cache_platform_dir, find_cached_driver
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            plat_dir = os.path.join(tmpdir, "chromedriver", _selenium_cache_platform_dir())
+            for ver in ("157.0.8103.78", "158.0.8127.88", "158.0.8127.107"):
+                ver_dir = os.path.join(plat_dir, ver)
+                os.makedirs(ver_dir, exist_ok=True)
+                exe_path = os.path.join(ver_dir, "chromedriver.exe" if os.name == "nt" else "chromedriver")
+                with open(exe_path, "w", encoding="utf-8") as f:
+                    f.write("#!/bin/sh\n")
+
+            best = find_cached_driver("chrome", major_version=158, cache_root=tmpdir)
+            self.assertIsNotNone(best)
+            self.assertIn("158.0.8127.107", best)
+
+            missing = find_cached_driver("chrome", major_version=159, cache_root=tmpdir)
+            self.assertIsNone(missing)
+
+    def test_click_video_progress_end_handles_restrictions(self):
+        import task.watch_vido as watch_vido
+
+        class FakeDriver:
+            def __init__(self, script_results):
+                self.results = list(script_results)
+                self.calls = []
+
+            def execute_script(self, script, *args):
+                self.calls.append((script, args))
+                if self.results:
+                    return self.results.pop(0)
+                return None
+
+        # 1. 静态检测到禁止快进 -> 不拖拽直接返回 restricted
+        watch_vido.drag_progress_condition = True
+        d_static = FakeDriver([[True, "iframe data 标记禁止快进"]])
+        self.assertEqual(watch_vido.click_video_progress_end(d_static, True), "restricted")
+        self.assertEqual(len(d_static.calls), 1)
+
+        # 2. 小步探测被回弹 -> 放弃秒过并恢复播放，返回 restricted
+        watch_vido.drag_progress_condition = True
+        d_bounce = FakeDriver([
+            [False, ""],         # 静态检测通过
+            [0.0, 120.0],        # 元数据就绪
+            None,                # 探测写入 probe_t=20
+            [1.0, False, False], # 被回弹至 1.0
+            None,                # 恢复 play()
+        ])
+        with mock.patch.object(watch_vido.time, "sleep"):
+            self.assertEqual(watch_vido.click_video_progress_end(d_bounce, True), "restricted")
+        self.assertEqual(d_bounce.calls[2][1], (20.0,))
+
+        # 3. 探测未拦截 -> 拖至 duration - 3，返回 dragged
+        watch_vido.drag_progress_condition = True
+        d_ok = FakeDriver([
+            [False, ""],          # 静态检测通过
+            [0.0, 120.0],         # 元数据就绪
+            None,                 # 探测写入 probe_t=20
+            [20.2, False, False], # 探测未被回弹
+            None,                 # 拖至 117.0
+        ])
+        with mock.patch.object(watch_vido.time, "sleep"):
+            self.assertEqual(watch_vido.click_video_progress_end(d_ok, True), "dragged")
+        self.assertEqual(d_ok.calls[4][1], (117.0,))
+
+    def test_check_vido_play_tolerates_brief_pause_at_1x(self):
+        import tempfile
+        import task.watch_vido as watch_vido
+
+        class FakePausedDriver:
+            def __init__(self):
+                self.js_calls = 0
+
+            def find_element(self, *args, **kwargs):
+                raise RuntimeError("no button")
+
+            def execute_script(self, script, *args):
+                self.js_calls += 1
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch.dict(os.environ, {"XUEXITONG_DATA_DIR": tmpdir}):
+                d = FakePausedDriver()
+                state = {"pause_count": 2, "pause_start_time": 0.0}
+                # 第 3 次暂停在 1x 下不再抛异常崩溃
+                watch_vido.check_vido_play(d, "0:10", "0:10", "1", False, None, state)
+                self.assertEqual(state["pause_count"], 3)
+                # 连续 10 次暂停才触发异常
+                state["pause_count"] = 9
+                with self.assertRaises(Exception):
+                    watch_vido.check_vido_play(d, "0:10", "0:10", "1", False, None, state)
+
 
 if __name__ == "__main__":
     unittest.main()

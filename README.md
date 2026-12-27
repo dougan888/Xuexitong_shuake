@@ -23,8 +23,10 @@
 5. **全局强制直连（不走任何系统/VPN 代理）**
    - 启动即清除代理环境变量并禁用 `urllib`、`requests`、`httpx` 系统代理检测，浏览器强制 `--no-proxy-server --proxy-bypass-list=*`，开着 VPN 时学习通与 AI 请求依然直连，避免异地 IP 风控。
    - *注：若开启 VPN 的 TUN 虚拟网卡全局模式，建议在 VPN 规则中对 `chaoxing.com` 与 `xuexitong.com` 配置 `DIRECT` 分流。*
-6. **原生 `caffeinate` 防休眠 & 安全/稳定性修复**
+6. **原生 `caffeinate` 防休眠 & 稳定/提速修复**
    - 「防锁屏」调用 macOS 原生 `caffeinate -dimsu -w <pid>`，零权限、不抢鼠标，退出自动释放。
+   - **浏览器极速启动**：自动读取本机浏览器主版本并优先复用 `~/.cache/selenium` 中匹配的本地缓存驱动（失败自动回退 Selenium Manager），叠加轻量化启动参数，大幅缩短启动耗时。
+   - **智能防拖拽秒过**：开启「秒过视频」时先静态预判禁止快进标记，再做小步快进回弹探测；遇到禁止拖拽或要求观看≥90%的视频自动放弃秒过并平滑恢复正常播放，不再报错或无限循环。
    - 修复原版 `eval()` RCE 风险、跨线程刷新 UI 闪退及多项任务解析 Bug；支持 `XUEXITONG_DATA_DIR` 环境变量实现多账号数据物理隔离双开。
 
 ---
